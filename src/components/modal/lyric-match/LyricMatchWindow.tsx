@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Check, FileAudio, Loader2, Music, Search, X } from 'lucide-react';
+import { Check, FileAudio, Music, Search, X } from 'lucide-react';
 import type { SongResult } from '../../../types';
 import { getSizedCoverUrl } from '../../../utils/coverUrl';
 import { calculateMatchScoreDetails } from '../../../utils/lyrics/matchScore';
@@ -14,6 +14,8 @@ import { formatSongName } from '../../../utils/songNameFormatter';
 import { DurationMatchBadge } from '../DurationMatchBadge';
 import { LyricPreviewPanel } from './LyricPreviewPanel';
 import type { LyricMatchSearch } from './useLyricMatchSearch';
+import { LoadingBars } from '../../shared/LoadingBars';
+import { AnonymousSourceTag } from '../../shared/AnonymousSourceTag';
 
 // src/components/modal/lyric-match/LyricMatchWindow.tsx
 // The window for matching lyrics to a song by hand: source tabs, a search box, the results, and
@@ -81,7 +83,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
     const { t } = useTranslation();
     const [isSaving, setIsSaving] = useState(false);
     const isMouseDownOnOverlayRef = useRef(false);
-    const { songInfo, source, sources, query, results, isSearching, selectedResult } = search;
+    const { songInfo, source, sources, routes, query, results, isSearching, selectedResult } = search;
 
     // Dynamic theme classes
     const bgClass = isDaylight ? 'bg-white/90 border-white/20' : 'bg-zinc-900/95 border-white/10';
@@ -161,14 +163,21 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                             : 'border-blue-400 text-blue-300 font-semibold'
                                         : 'border-transparent text-zinc-400 hover:text-zinc-200';
                                     return (
-                                        <button
-                                            key={id}
-                                            type="button"
-                                            onClick={() => search.setSource(id)}
-                                            className={`pb-2 border-b-2 text-sm transition-all px-1 cursor-pointer ${activeTabClass}`}
-                                        >
-                                            {getLyricMatchSourceLabel(id)}
-                                        </button>
+                                        <span key={id} className="inline-flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => search.setSource(id)}
+                                                className={`pb-2 border-b-2 text-sm transition-all px-1 cursor-pointer ${activeTabClass}`}
+                                            >
+                                                {getLyricMatchSourceLabel(id)}
+                                            </button>
+                                            <AnonymousSourceTag
+                                                routes={routes}
+                                                sourceId={id}
+                                                isDaylight={isDaylight}
+                                                className={`mb-2 ${isDaylight ? 'bg-black/5 text-zinc-500' : 'bg-white/10 text-zinc-400'}`}
+                                            />
+                                        </span>
                                     );
                                 })}
                             </div>
@@ -195,7 +204,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                     disabled={isSearching}
                                     className={`px-4 rounded-2xl text-sm font-medium transition-colors ${searchBtnBg}`}
                                 >
-                                    {isSearching ? <Loader2 size={16} className="animate-spin" /> : t('localMusic.search')}
+                                    {isSearching ? <LoadingBars size={24} /> : t('localMusic.search')}
                                 </button>
                             </form>
                         </div>
@@ -204,7 +213,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                         <div className="flex-1 overflow-y-auto custom-scrollbar px-4 pb-4">
                             {isSearching ? (
                                 <div className="flex justify-center items-center h-40">
-                                    <Loader2 className="animate-spin opacity-50" size={28} />
+                                    <LoadingBars className="opacity-50" size={36} />
                                 </div>
                             ) : results.length === 0 ? (
                                 <div className={`flex flex-col items-center justify-center h-40 opacity-50 ${textSecondary}`}>
@@ -218,7 +227,12 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                                         const resultCoverUrl = getMatchResultCoverUrl(result, source);
                                         const resultArtists = getMatchResultArtists(result);
                                         const resultAlbum = getMatchResultAlbumName(result);
-                                        const matchDetails = calculateMatchScoreDetails(songInfo, result);
+                                        // Scored as a lyric match; the results come sorted by the metadata score
+                                        // (lyricMatchSources.ts). The two differ only for a title that matches as read
+                                        // (without the singer or cover mark it names) on a song whose length is not known
+                                        // to match: held to 74 here, it may show a lower score than a row below it.
+                                        // Both are scored with the aliases the results were ranked with.
+                                        const matchDetails = calculateMatchScoreDetails(songInfo, result, 'lyrics', search.aliases);
                                         return (
                                             <div
                                                 key={resultKey}
@@ -347,7 +361,7 @@ export const LyricMatchWindow: React.FC<LyricMatchWindowProps> = ({
                     >
                         {isSaving ? (
                             <>
-                                <Loader2 className="animate-spin" size={14} />
+                                <LoadingBars size={22} />
                                 <span>{savingLabel}</span>
                             </>
                         ) : (

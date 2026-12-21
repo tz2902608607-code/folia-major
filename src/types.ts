@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { LineRenderHints } from './utils/lyrics/renderHints';
 import type { LyricProviderSource } from './utils/lyrics/lyricSources';
 import type { MediaId, OnlineProviderId, PlaybackSourceRef, ProviderCatalogRef } from './types/onlineMusic';
+import type { LocalSongLyricSearchMisses, LocalSongMetadataMatchState } from './types/localLibrary';
 
 export interface LyricRuby {
   text: string;
@@ -44,15 +45,34 @@ export interface LyricBackgroundVocal {
   alternateTexts?: LyricAlternateText[];
 }
 
-// 'both' stacks romanization above translation; only the shared bottom subtitle overlay renders both rows.
+// 'both' stacks romanization above translation.
 // Modes that lay translation out inside their own lyric layout (Monet, Pendolo, Lattice, Still) fall back to translation only.
+// The shared bottom subtitle overlay does not read this: it has its own rows (SubtitleOverlayLayout).
 export type SubtitleContentMode = 'translation' | 'romanization' | 'both' | 'none';
+
+// One row of the shared bottom subtitle overlay: the line on screen, the line after it, or the line on screen's translation / romanization.
+export type SubtitleOverlayRowSource = 'current' | 'next' | 'translation' | 'romanization';
+export type SubtitleOverlayFollowRow = Exclude<SubtitleOverlayRowSource, 'current'>;
+// The shared bottom subtitle overlay's rows, top to bottom, joined with '+'.
+// The first row is the current line, its translation or its romanization (so a stack can leave the original text out);
+// each row after it is the next line, the translation or the romanization.
+export type SubtitleOverlayFirstRow = Exclude<SubtitleOverlayRowSource, 'next'>;
+export type SubtitleOverlayRowsLayout =
+  | SubtitleOverlayFirstRow
+  | `${SubtitleOverlayFirstRow}+${SubtitleOverlayFollowRow}`
+  | `${SubtitleOverlayFirstRow}+${SubtitleOverlayFollowRow}+${SubtitleOverlayFollowRow}`;
+// A line the rows have nothing for (a translation row on a song without one) previews the coming lyrics instead.
+// The '|only' ending turns that off: the overlay then shows its rows and nothing else.
+// Stored and carried as this string.
+export type SubtitleOverlayLayout = SubtitleOverlayRowsLayout | `${SubtitleOverlayRowsLayout}|only`;
 
 export interface LyricAgent {
   id: string;
   name?: string;
   type?: string;
 }
+
+export type LyricChorusOrigin = 'source' | 'text';
 
 export interface Line {
   words: Word[];
@@ -71,6 +91,10 @@ export interface Line {
   renderHints?: LineRenderHints;
   isChorus?: boolean;
   chorusEffect?: 'bars' | 'circles' | 'beams';
+  // Where isChorus came from: 'source' when the lyric data said so (a platform's chorus ranges, a
+  // TTML songPart), 'text' when the host guessed it from repeated lines. Absent on lyrics marked
+  // before this was recorded, which count as not known.
+  chorusOrigin?: LyricChorusOrigin;
   // User-saved fine word boundaries for fullText, baked in upstream by the lyric setter.
   // join('') must equal fullText. When present it wins over every automatic segmentation.
   wordSegments?: string[];
@@ -82,6 +106,9 @@ export interface Line {
 
 export interface LyricData {
   lines: Line[];
+  // The chorus ranges a lyric source gave (seconds, lyric clock), kept when they marked lines here:
+  // a range can start inside a line, and the progress bar's chorus tick wants the range's own start.
+  sourceChorusRanges?: Array<{ startTime: number; endTime: number }>;
   title?: string;
   artist?: string;
   isWordByWord?: boolean;
@@ -128,7 +155,32 @@ export type BuiltinVisualizerMode = 'classic' | 'cadenza' | 'partita' | 'fume' |
 export type VisualizerMode = BuiltinVisualizerMode | (string & {});
 export type VisualizerFrameRate = 'off' | 120 | 90 | 60;
 
-export type HomeViewTab = 'playlist' | 'local' | 'albums' | 'navidrome' | 'radio' | 'explore';
+/**
+ * 用 canvas / WebGL 画的歌词样式的渲染分辨率：相对样式自己默认像素密度（大多是屏幕的 devicePixelRatio，钳到 2）的倍数，
+ * 大于 1 是超采样（utils/lyricRenderQuality.ts）。
+ */
+export type LyricRenderScale = 0.5 | 0.75 | 1 | 1.5 | 2;
+/** 歌词画布的抗锯齿：auto 是各样式自己的默认（有的开 MSAA，有的靠后处理）。 */
+export type LyricAntialias = 'auto' | 'on' | 'off';
+/** 「动画与性能」里的全局挡位：各样式默认跟随它。 */
+export interface LyricRenderQuality {
+  scale: LyricRenderScale;
+  antialias: LyricAntialias;
+}
+/** 一个歌词样式自己的分辨率与抗锯齿（存在样式的 tuning 里）：global 跟随全局挡位。 */
+export interface LyricRenderOverride {
+  scale: 'global' | LyricRenderScale;
+  antialias: 'global' | 'on' | 'off';
+}
+
+/**
+ * 首页的一页。首页是两级页签：一级是组（Folia、当前在线音源、本地、Navidrome），二级是组里的页。这里的值是「页」，
+ * 组由页推出（library/core/home/homeSources 的 homeGroupOfTab）：在线组有四页（playlist / radio / albums / explore），
+ * 其余各组只有一页（本地与 Navidrome 的二级页签是各自的 section，不在这里）。旧版本存下的值都还是其中一页。
+ */
+export type HomeViewTab = 'folia' | 'playlist' | 'local' | 'albums' | 'navidrome' | 'radio' | 'explore';
+/** 在线组里的页。 */
+export type HomeOnlineViewTab = 'playlist' | 'radio' | 'albums' | 'explore';
 
 export type PlaybackContext = 'main' | 'stage';
 export type StageSource = 'stage-api' | 'now-playing' | 'playercap';
@@ -197,12 +249,32 @@ export type StageLyricSource =
   | StageNavidromeLyricSource
   | StageQrcLyricSource;
 
+/** Where an external player is, as last reported to the Stage API (POST /stage/lyrics or /stage/lyrics/clock). */
+export interface StageLyricsClock {
+  positionMs: number;
+  paused: boolean;
+  /** The main process's Date.now() when the position was received; the clock runs on from it. */
+  sampledAtMs: number;
+}
+
 export interface StageLyricsSession {
   title?: string;
   artist?: string;
   album?: string;
-  lyricSource: StageLyricSource;
+  /** Absent for a session that only shows a track (its lyrics not found, or not here yet). */
+  lyricSource?: StageLyricSource;
+  durationMs?: number;
+  coverUrl?: string;
+  /** Present when an external player drives the session's time. */
+  clock?: StageLyricsClock;
   updatedAt: number;
+}
+
+/** What POST /stage/lyrics/clock sends to the window: the clock of the session with that `updatedAt`. */
+export interface StageLyricsClockUpdate {
+  sessionUpdatedAt: number;
+  clock: StageLyricsClock;
+  durationMs?: number;
 }
 
 export interface StageMediaSession {
@@ -224,18 +296,41 @@ export interface StageMediaSession {
 
 export type StageSession = StageMediaSession;
 
+/** One song a Stage search found; `songRef` (`<provider>:<songId>`) plays or queues it. */
 export interface StageSearchResult {
-  songId: number;
+  songId: number | string;
   title: string;
   artists: string[];
   album: string;
   durationMs: number | null;
   coverUrl: string | null;
+  provider: string;
+  songRef: string;
 }
 
-export interface StageExternalPlayRequest {
+/** A song the Stage API names: the omni provider and its id there. */
+export interface StageSongRef {
+  providerId: string;
+  songId: number | string;
+}
+
+/** A search the Stage API asks the renderer to run at one omni provider. */
+export interface StagePlayerSearchRequest {
   requestId: string;
-  songId: number;
+  providerId: string;
+  query: string;
+  limit: number;
+}
+
+export interface StagePlayerSearchResult {
+  requestId: string;
+  ok: boolean;
+  error?: string | null;
+  songs?: StageSearchResult[];
+}
+
+export interface StageExternalPlayRequest extends StageSongRef {
+  requestId: string;
   appendToQueue?: boolean;
 }
 
@@ -350,8 +445,8 @@ export interface StagePlayerControlRequest {
 export interface StagePlayerQueueRequest {
   requestId: string;
   action: 'append' | 'insert-next' | 'remove' | 'move' | 'select' | 'clear';
-  songId?: number;
-  songIds?: number[];
+  /** The songs an append or insert-next adds, in order. */
+  songs?: StageSongRef[];
   queueItemId?: string;
   fromQueueItemId?: string;
   fromIndex?: number;
@@ -398,6 +493,10 @@ export interface ClassicTuning {
   breathingFloatMultiplier: number;
   useLegacyLayout?: boolean;
   wordSpacing?: number;
+  /** Space the words by how far they are drawn when scaled, turned and offset, so none overlaps another. */
+  avoidOverlap?: boolean;
+  /** 手写笔画：正在唱的汉字 / 假名按笔顺写出来（用笔顺模型，首次用到时下载）。默认关。 */
+  handwriting?: boolean;
 }
 
 export const DEFAULT_CLASSIC_TUNING: ClassicTuning = {
@@ -405,22 +504,30 @@ export const DEFAULT_CLASSIC_TUNING: ClassicTuning = {
   breathingFloatMultiplier: 1,
   useLegacyLayout: false,
   wordSpacing: 0.7,
+  avoidOverlap: false,
+  handwriting: false,
 };
 
 export interface CadenzaTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   fontScale: number;
   widthRatio: number;
   motionAmount: number;
   glowIntensity: number;
   beamIntensity: number;
+  /** 手写笔画：正在唱的汉字 / 假名按笔顺写出来（用笔顺模型，首次用到时下载）。默认关。 */
+  handwriting?: boolean;
 }
 
 export const DEFAULT_CADENZA_TUNING: CadenzaTuning = {
+  render: { scale: 'global', antialias: 'global' },
   fontScale: 1.12,
   widthRatio: 0.72,
   motionAmount: 1,
   glowIntensity: 1,
   beamIntensity: 0,
+  handwriting: false,
 };
 
 export interface PartitaTuning {
@@ -428,6 +535,10 @@ export interface PartitaTuning {
   useSemanticLayout: boolean;
   staggerMin: number;
   staggerMax: number;
+  /** Space the words and rows by how far they are drawn when scaled, so none overlaps another. */
+  avoidOverlap?: boolean;
+  /** 手写笔画：正在唱的汉字 / 假名按笔顺写出来（用笔顺模型，首次用到时下载）。默认关。 */
+  handwriting?: boolean;
 }
 
 export const DEFAULT_PARTITA_TUNING: PartitaTuning = {
@@ -435,9 +546,13 @@ export const DEFAULT_PARTITA_TUNING: PartitaTuning = {
   useSemanticLayout: true,
   staggerMin: 20,
   staggerMax: 100,
+  avoidOverlap: false,
+  handwriting: false,
 };
 
 export interface FumeTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   hidePrintSymbols: boolean;
   disableGeometricBackground: boolean;
   backgroundObjectOpacity: number;
@@ -446,9 +561,12 @@ export interface FumeTuning {
   cameraSpeed: number;
   glowIntensity: number;
   heroScale: number;
+  /** 手写笔画：正在唱的汉字 / 假名按笔顺写出来（用笔顺模型，首次用到时下载）。默认关。 */
+  handwriting: boolean;
 }
 
 export const DEFAULT_FUME_TUNING: FumeTuning = {
+  render: { scale: 'global', antialias: 'global' },
   hidePrintSymbols: false,
   disableGeometricBackground: true,
   backgroundObjectOpacity: 0.5,
@@ -457,6 +575,7 @@ export const DEFAULT_FUME_TUNING: FumeTuning = {
   cameraSpeed: 1,
   glowIntensity: 1,
   heroScale: 1,
+  handwriting: false,
 };
 
 export interface CladdaghTuning {
@@ -464,7 +583,18 @@ export interface CladdaghTuning {
   radiusScale: number;
   ellipseTiltDeg: number;
   showAxisLine: boolean;
+  /** 主歌词字符间距（px，每个字间隙额外加的量）。 */
   letterSpacingOffset: number;
+  /** 圆环中心的左右位置（#1124）：相对画面宽度的百分比，0 是正中，正值往右。 */
+  positionX?: number;
+  /** 圆环中心的上下位置（#1124）：相对画面高度的百分比，0 是正中，正值往下。 */
+  positionY?: number;
+  /** 在每句主歌词下方沿圆环显示翻译（#1124）。 */
+  showTranslation?: boolean;
+  /** 翻译字号相对默认（主歌词的一半）的倍率。 */
+  translationScale?: number;
+  /** 翻译字符间距（px），同 letterSpacingOffset 的算法。 */
+  translationLetterSpacingOffset?: number;
 }
 
 export const DEFAULT_CLADDAGH_TUNING: CladdaghTuning = {
@@ -473,6 +603,11 @@ export const DEFAULT_CLADDAGH_TUNING: CladdaghTuning = {
   ellipseTiltDeg: 45,
   showAxisLine: true,
   letterSpacingOffset: 0,
+  positionX: 0,
+  positionY: 0,
+  showTranslation: false,
+  translationScale: 1,
+  translationLetterSpacingOffset: 0,
 };
 
 export type CappellaEmojiPackSource = 'builtin' | 'custom';
@@ -505,6 +640,8 @@ export const DEFAULT_TILT_TUNING: TiltTuning = {
 };
 
 export interface PendoloTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   arcRadius: number;
   arcAngleDeg: number;
   wheelCenterX: number;
@@ -515,9 +652,24 @@ export interface PendoloTuning {
   showCenterGradient?: boolean;
   showCoverOnWatchFace?: boolean;
   enableLineGlow?: boolean;
+  /** 歌词左右镜像（#1124）：表盘移到右边、歌词弧线在左；wheelCenterX 改从右边缘量。 */
+  mirrorLayout?: boolean;
+  /** 表盘倾斜（度，正值时倾斜轴上方往屏幕里退）：表盘平面带透视地转出屏幕，0 是平放。 */
+  tiltDeg?: number;
+  /** 倾斜轴的方向（度）：0 是水平轴（前后俯仰），±90 是竖直轴（左右偏转）。 */
+  tiltAxisDeg?: number;
+  /** 分层视差强度：倾斜时齿轮、摆轮、歌词按各自高度浮在表盘上方，0 是全在一个平面上。 */
+  parallaxDepth?: number;
+  /** 轮心视角：相机在轮心后上方、顺着刻度针看向焦点句，代替倾斜；只在 WebGL 下生效。 */
+  hubView?: boolean;
+  /** 轮心视角的相机高度（轮盘半径的倍数）：低时贴着表盘平视，高时接近俯视。 */
+  hubViewHeight?: number;
+  /** 轮心视角的相机从轮心沿刻度针反方向后退多远（轮盘半径的倍数），0 是正在轮心上方。 */
+  hubViewBack?: number;
 }
 
 export const DEFAULT_PENDOLO_TUNING: PendoloTuning = {
+  render: { scale: 'global', antialias: 'global' },
   arcRadius: 0.42,
   arcAngleDeg: 100,
   wheelCenterX: 0.0,
@@ -528,11 +680,20 @@ export const DEFAULT_PENDOLO_TUNING: PendoloTuning = {
   showCenterGradient: true,
   showCoverOnWatchFace: false,
   enableLineGlow: false,
+  mirrorLayout: false,
+  tiltDeg: 0,
+  tiltAxisDeg: 0,
+  parallaxDepth: 1,
+  hubView: false,
+  hubViewHeight: 1.4,
+  hubViewBack: 1.2,
 };
 
 export type SonnetOuterFrameMode = 'none' | 'frame' | 'full';
 
 export interface SonnetTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   cameraIntensity: number;
   typographyMotion: number;
   mgDensity: number;
@@ -563,6 +724,7 @@ export interface SonnetTuning {
 }
 
 export const DEFAULT_SONNET_TUNING: SonnetTuning = {
+  render: { scale: 'global', antialias: 'global' },
   cameraIntensity: 1,
   typographyMotion: 1,
   mgDensity: 1,
@@ -592,6 +754,11 @@ export const DEFAULT_SONNET_TUNING: SonnetTuning = {
 export interface BeatEffectSetting {
   on: boolean;
   strength: number;
+  /**
+   * An effect made of parts, each with its own slider (BeatEffectDef `parts`, 雾笺's 疏雨轻车): their
+   * strengths by part key, 0..2, a part never touched at 1. `strength` is then unused.
+   */
+  parts?: Record<string, number>;
 }
 
 /**
@@ -663,6 +830,8 @@ export const DEFAULT_TEMPERA_LAYER_IMAGE: Omit<TemperaLayerImage, 'id' | 'name'>
 };
 
 export interface TemperaTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   cameraIntensity: number;
   /** Per-glyph entrance motion strength, 0..2. */
   glyphMotion: number;
@@ -722,6 +891,7 @@ export interface TemperaTuning {
 }
 
 export const DEFAULT_TEMPERA_TUNING: TemperaTuning = {
+  render: { scale: 'global', antialias: 'global' },
   cameraIntensity: 1,
   glyphMotion: 1,
   wholeLineLyrics: false,
@@ -754,6 +924,8 @@ export const DEFAULT_TEMPERA_TUNING: TemperaTuning = {
 export type LumiereRenderQuality = 'full' | 'balanced' | 'low';
 
 export interface LumiereTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   /** 光强倍率, 0.3..2. */
   lightIntensity: number;
   /** 随音乐变亮, 0..2 (0 = 不随音乐变). */
@@ -812,6 +984,7 @@ export interface LumiereTuning {
 }
 
 export const DEFAULT_LUMIERE_TUNING: LumiereTuning = {
+  render: { scale: 'global', antialias: 'global' },
   lightIntensity: 1,
   audioResponse: 1,
   fogDensity: 1,
@@ -897,6 +1070,8 @@ export const DIORAMA_PARTICLE_GLOW_INTENSITY_MAX = 1.5;
 export const DIORAMA_PARTICLE_GLOW_INTENSITY_STEP = 0.05;
 
 export interface DioramaTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   cameraSpeed: number;
   motionAmount: number;
   audioReactivity: number;
@@ -934,6 +1109,7 @@ export interface DioramaTuning {
 }
 
 export const DEFAULT_DIORAMA_TUNING: DioramaTuning = {
+  render: { scale: 'global', antialias: 'global' },
   cameraSpeed: 1,
   motionAmount: 1,
   audioReactivity: 1,
@@ -960,11 +1136,15 @@ export type MonetBackgroundLayout = 'full-overlay' | 'half-pane-gradient';
 export type MonetBackgroundWashColorMode = 'theme' | 'custom';
 export type NomandBackgroundSource = 'cover-derived' | 'uploaded-global';
 export type NomandBackgroundDitheringType = '2x2' | '4x4' | '8x8';
-export type NomandBackgroundEffect = 'dithering' | 'fluted-glass' | 'paper-texture' | 'halftone-dots' | 'lens-distortion';
+export type NomandBackgroundEffect = 'dithering' | 'fluted-glass' | 'paper-texture' | 'halftone-dots' | 'lens-distortion' | 'ascii';
 export type LatentBackgroundDisplayMode = 'dithering' | 'mesh' | 'both';
 export type LatentBackgroundColorSource = 'cover-theme' | 'cover-only';
 export type MonetAudioStyle = 'bar' | 'line';
-export type MonetPortraitSource = 'cover' | 'custom';
+// 'none' 不显示肖像，只留歌词（#1124）。
+export type MonetPortraitSource = 'cover' | 'custom' | 'none';
+// 莫奈的歌曲描述和封面拖动按钮：鼠标移上去才出现（原来的样子）、一直显示、不显示。
+export type MonetChromeVisibility = 'auto' | 'always' | 'hidden';
+export const MONET_CHROME_VISIBILITIES: readonly MonetChromeVisibility[] = ['auto', 'always', 'hidden'];
 export type BuiltinVisualizerBackgroundMode = 'common' | 'monet' | 'nomand' | 'latent' | 'url' | 'sora';
 export type VisualizerBackgroundMode = BuiltinVisualizerBackgroundMode | (string & {});
 
@@ -1015,6 +1195,12 @@ export interface NomandBackgroundTuning {
   lensDistortionSpread: number;
   lensDistortionBulge: number;
   lensDistortionDispersion: number;
+  /** ASCII effect: CSS pixels per glyph pixel (a glyph is 5×7), in half steps; drawn rounded to whole device pixels. */
+  asciiScale: number;
+  /** ASCII effect: how far the strokes sway; 0 holds them still. */
+  asciiMotion: number;
+  asciiOriginalColors: boolean;
+  asciiInverted: boolean;
   overlayEnabled: boolean;
   overlayOpacity: number;
 }
@@ -1042,15 +1228,27 @@ export interface SoraBackgroundTuning {
 }
 
 export interface MonetTuning {
+  /** 分辨率与抗锯齿（#929）：默认跟随「动画与性能」里的全局挡位（utils/lyricRenderQuality.ts）。 */
+  render: LyricRenderOverride;
   keywordColoringEnabled: boolean;
+  /** Whether the description shows at all; kept equal to `descriptionVisibility !== 'hidden'` for older readers. */
   showDescription: boolean;
+  /** How the song description shows. Older tunings have only `showDescription`: on is 'auto'. */
+  descriptionVisibility?: MonetChromeVisibility;
   showAudioVisualization: boolean;
   audioStyle: MonetAudioStyle;
   fontScale: number;
   portraitSource: MonetPortraitSource;
   portraitOffsetX?: number;
   portraitStyle?: 'square' | 'rectangular';
+  /** Whether the drag handle shows at all; kept equal to `portraitHangerVisibility !== 'hidden'` for older readers. */
   showPortraitDragHanger?: boolean;
+  /** How the portrait's drag handle shows. Older tunings have only `showPortraitDragHanger`: on is 'auto'. */
+  portraitHangerVisibility?: MonetChromeVisibility;
+  /** 歌词左右镜像（#1124）：肖像在左、文字靠右排，整个画面左右对称。 */
+  mirrorLayout?: boolean;
+  /** 自定义的歌曲描述；空着就显示主题自带的描述。 */
+  customDescription?: string;
 }
 
 export const DEFAULT_MONET_BACKGROUND_TUNING: MonetBackgroundTuning = {
@@ -1091,6 +1289,10 @@ export const DEFAULT_NOMAND_BACKGROUND_TUNING: NomandBackgroundTuning = {
   lensDistortionSpread: 0.45,
   lensDistortionBulge: 0.3,
   lensDistortionDispersion: 0.65,
+  asciiScale: 2.5,
+  asciiMotion: 0.1,
+  asciiOriginalColors: true,
+  asciiInverted: false,
   overlayEnabled: true,
   overlayOpacity: 0.35,
 };
@@ -1117,8 +1319,10 @@ export const DEFAULT_SORA_BACKGROUND_TUNING: SoraBackgroundTuning = {
 };
 
 export const DEFAULT_MONET_TUNING: MonetTuning = {
+  render: { scale: 'global', antialias: 'global' },
   keywordColoringEnabled: true,
   showDescription: true,
+  descriptionVisibility: 'auto',
   showAudioVisualization: true,
   audioStyle: 'bar',
   fontScale: 1.2,
@@ -1126,6 +1330,9 @@ export const DEFAULT_MONET_TUNING: MonetTuning = {
   portraitOffsetX: 0,
   portraitStyle: 'square',
   showPortraitDragHanger: true,
+  portraitHangerVisibility: 'auto',
+  mirrorLayout: false,
+  customDescription: '',
 };
 
 export interface StoredCappellaEmojiImage {
@@ -1186,17 +1393,58 @@ export enum PlayerState {
   PAUSED = 'PAUSED',
 }
 
+/**
+ * Which stream of toasts a message belongs to: a channel holds at most one card, and a new message on it
+ * replaces that card where it stands instead of stacking another. Every channel is named here and only here.
+ */
+export type StatusChannel =
+  /** Starting a song: its loader, its result, its failure, the skip countdown, a click-to-play. */
+  | 'playback-load'
+  /** A best-lyrics match the listener asked for, and its result. */
+  | 'best-lyric-match'
+  /** The loop mode and the queue shuffle. */
+  | 'play-mode'
+  /** The hint that offers the loop and shuffle tutorial. */
+  | 'play-mode-hint'
+  /** Personal FM's mode. */
+  | 'fm-mode'
+  | 'volume'
+  | 'replay-gain'
+  /** Hiding and showing the player's controls. */
+  | 'player-chrome'
+  /** The lyric style switched. */
+  | 'visualizer-mode'
+  /** The song's cover theme being made and its result. */
+  | 'song-theme'
+  /** Songs added to, inserted into, removed from or cleared out of the queue. */
+  | 'queue-edit'
+  | 'sleep-timer'
+  /** Liking the song (or taking the like back), and its failure. */
+  | 'like'
+  /** One setting's switch, by its storage key: flipping it back and forth keeps one card. */
+  | `setting:${string}`;
+
 export interface StatusMessage {
+  /** The stream this message belongs to (see StatusChannel). */
+  channel?: StatusChannel;
+  /** Shows a decorative loader beside the visible status text. */
+  activity?: 'loading' | 'success' | 'error';
+  /** Keeps one loader mounted while its strokes morph into the result. */
+  activityId?: number;
   type: 'error' | 'success' | 'info';
+  /** The main title. Stays fixed while the toast lives. */
   text: string;
+  /** The subtitle under the main title: a short, permanent second line. */
+  subtitle?: string;
   /** A second line under the text: what to do about it. */
   note?: string;
   /** Words quoted from outside the app (a platform's own answer), with their code. */
   quote?: { text: string; code?: string };
   /** A count down to the action happening on its own (the skip to the next song): its line ("5 秒后跳到下一首"),
    *  the whole seconds left and the whole time, so the action button fills over it without stepping. Kept out
-   *  of `text` so the toast stays the same one while it counts. */
-  countdown?: { text: string; seconds: number; totalMs: number };
+   *  of `text` so the toast stays the same one while it counts. `isRunning`: whether its timer still runs;
+   *  only a running count keeps its place against a result said in its channel (sayStatusResult). */
+  countdown?: { text: string; seconds: number; totalMs: number; isRunning?: () => boolean };
   /** The online platform the message is about: its mark stands before the text, in place of the type's icon. */
   providerId?: OnlineProviderId;
   nonce?: number;
@@ -1276,6 +1524,11 @@ export interface SongResult {
   fee?: number;
   // Its audio is a music video's, which may hold an intro, a scene or another mix: rows tag it MV.
   isVideo?: boolean;
+  /**
+   * The kind of item it is, one its provider declares (`OnlineMusicProvider.itemKinds`, Folium 2 plan §4.4);
+   * a song when left out. What the host does with it is itemTraits.ts's.
+   */
+  itemKind?: string;
   noCopyrightRcmd?: NoCopyrightRecommendation | null;
   resourceState?: boolean;
   privilege?: SongPrivilege;
@@ -1334,6 +1587,7 @@ export interface LocalSong {
   titleOrigin: import('./types/localLibrary').LocalSongTitleOrigin;
   importedMetadata: import('./types/localLibrary').LocalSongImportedMetadata;
   onlineMetadata?: import('./types/localLibrary').LocalSongOnlineMetadata;
+  metadataMatchState?: LocalSongMetadataMatchState;
   trackNumber?: number;
   discNumber?: number;
   embeddedMetadataVersion?: number;
@@ -1341,6 +1595,7 @@ export interface LocalSong {
   localCoverAssetId?: string; // Content-addressed preferred local cover stored in local_cover_assets
   localCoverSource?: import('./types/localCover').LocalCoverSourceKind;
   localCoverNeedsAssetMigration?: boolean; // Retries local cover hashing/persistence during the next rescan
+  albumContextKey?: string; // Derived on every write (sanitizeLocalSongForStorage); indexed folder + imported album key for import grouping
   replayGain?: number; // ReplayGain track gain in dB
   replayGainTrackGain?: number; // ReplayGain track gain in dB
   replayGainTrackPeak?: number; // ReplayGain track peak ratio
@@ -1355,6 +1610,7 @@ export interface LocalSong {
   markedPureMusic?: boolean; // User marked the song as instrumental: automatic lyric matching never runs for it
   folderName?: string; // Name of the folder if imported via folder import
   noAutoMatch?: boolean; // If true, do not attempt to auto-match metadata
+  lyricSearchMisses?: LocalSongLyricSearchMisses; // Automatic lyric searches in a row that found nothing
   matchedLyricsSource?: LyricProviderSource;
   matchedLyricsProviderPlatform?: AmllDbPlatform;
 
@@ -1399,18 +1655,11 @@ export interface LocalLibrarySnapshotNode {
 export interface LocalLibrarySnapshot {
   rootFolderName: string;
   ignoredFolderPaths?: string[];
+  /** Every .foliaignore the scan read, as root-prefixed paths like the tree's (`Root/sub/.foliaignore`). Absent in snapshots saved before it was recorded: read as none until the next scan. */
+  ignoreFilePaths?: string[];
   lyricFormatOrder?: import('./utils/lyrics/localLyricFormatOrder').LocalLyricFileFormat[]; // Sidecar lyric format order this scan used; undefined = default order
   scannedAt: number;
   tree: LocalLibrarySnapshotNode;
-}
-
-export interface LocalPlaylist {
-  id: string;
-  name: string;
-  songIds: string[];
-  createdAt: number;
-  updatedAt: number;
-  isFavorite?: boolean;
 }
 
 export type LocalLibraryGroupType = 'folder' | 'album' | 'artist' | 'playlist';
@@ -1447,8 +1696,17 @@ export interface UnifiedSong extends SongResult {
   // The row this song was read from, where its collection names its rows: a YouTube Music
   // playlist may hold a song twice, and a removal names the row. It says nothing of the song.
   collectionRowId?: string;
+  // How many times the account played it, as its platform's listening ranking counts, where the song
+  // was read from that ranking. Like collectionRowId it belongs to the row, not to the song.
+  listenCount?: number;
+  // In a Folia playlist saved from a platform playlist: the key of the song this row stood for before
+  // it was swapped for another source's copy (the entry's originalKey). Belongs to the row as well.
+  foliaOriginalKey?: string;
   isLocal?: boolean;
   localRef?: import('./types/localLibrary').LocalSongReference;
+  // A local song without a cover of its own: `album.coverUrl` is its album's cover, lent for display
+  // (services/playbackAdapters.ts applyLocalAlbumCoverFallback), not the song's. Swapped when the album's changes.
+  albumCoverFallback?: boolean;
   isNavidrome?: boolean;
   navidromeData?: any;
 }

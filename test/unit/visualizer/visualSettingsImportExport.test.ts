@@ -51,6 +51,7 @@ describe('Visual Settings Import and Export', () => {
         hidePlayerTranslationSubtitle: true,
         showSubtitleTranslation: false,
         subtitleContentMode: 'romanization' as const,
+        subtitleOverlayLayout: 'current+next+translation' as const,
         subtitleOverlayBackground: true,
         subtitleUpcomingLyricsBlur: false,
         showHarmonySubtitle: false,
@@ -70,6 +71,7 @@ describe('Visual Settings Import and Export', () => {
             breathingFloatMultiplier: 1.2,
             useLegacyLayout: false,
             wordSpacing: 0.8,
+            handwriting: true,
         },
         cadenzaTuning: {
             fontScale: 1.15,
@@ -77,12 +79,14 @@ describe('Visual Settings Import and Export', () => {
             motionAmount: 0.9,
             glowIntensity: 1.1,
             beamIntensity: 0.2,
+            handwriting: true,
         },
         partitaTuning: {
             showGuideLines: false,
             useSemanticLayout: true,
             staggerMin: 15,
             staggerMax: 85,
+            handwriting: true,
         },
         fumeTuning: {
             hidePrintSymbols: true,
@@ -93,6 +97,7 @@ describe('Visual Settings Import and Export', () => {
             cameraSpeed: 1.2,
             glowIntensity: 0.9,
             heroScale: 1.1,
+            handwriting: true,
         },
         claddaghTuning: {
             focusScaleRatio: 0.75,
@@ -205,6 +210,7 @@ describe('Visual Settings Import and Export', () => {
         expect(decoded.hidePlayerTranslationSubtitle).toBe(true);
         expect(decoded.showSubtitleTranslation).toBe(false);
         expect(decoded.subtitleContentMode).toBe('romanization');
+        expect(decoded.subtitleOverlayLayout).toBe('current+next+translation');
         expect(decoded.subtitleOverlayBackground).toBe(true);
         expect(decoded.subtitleUpcomingLyricsBlur).toBe(false);
         expect(decoded.showHarmonySubtitle).toBe(false);
@@ -218,6 +224,9 @@ describe('Visual Settings Import and Export', () => {
         expect(decoded.subtitleFontFamily).toBe('Microsoft YaHei');
         expect(decoded.subtitleFontFallbackFamilies).toEqual(['PingFang SC', 'sans-serif']);
         expect(decoded.classicTuning?.breathingFloatMultiplier).toBe(1.2);
+        expect(decoded.classicTuning?.handwriting).toBe(true);
+        expect(decoded.cadenzaTuning?.handwriting).toBe(true);
+        expect(decoded.partitaTuning?.handwriting).toBe(true);
         expect(decoded.claddaghTuning?.focusScaleRatio).toBe(0.75);
         expect(decoded.claddaghTuning?.radiusScale).toBe(1.15);
         expect(decoded.claddaghTuning?.ellipseTiltDeg).toBe(52);
@@ -263,6 +272,7 @@ describe('Visual Settings Import and Export', () => {
         expect(decoded.hidePlayerTranslationSubtitle).toBe(true);
         expect(decoded.showSubtitleTranslation).toBe(false);
         expect(decoded.subtitleContentMode).toBe('romanization');
+        expect(decoded.subtitleOverlayLayout).toBe('current+next+translation');
         expect(decoded.subtitleOverlayBackground).toBe(true);
         expect(decoded.subtitleUpcomingLyricsBlur).toBe(false);
         expect(decoded.showHarmonySubtitle).toBe(false);
@@ -356,6 +366,20 @@ describe('Visual Settings Import and Export', () => {
         expect(decoded.nomandBackgroundTuning).toEqual(nomandBackgroundTuning);
     });
 
+    it('round-trips the Nomand ASCII effect through the shortcode', () => {
+        const nomandBackgroundTuning = {
+            ...DEFAULT_NOMAND_BACKGROUND_TUNING,
+            effect: 'ascii' as const,
+            asciiScale: 2.5,
+            asciiMotion: 0.4,
+            asciiOriginalColors: true,
+            asciiInverted: true,
+        };
+        const decoded = decompressConfig(compressConfig({ nomandBackgroundTuning }));
+
+        expect(decoded.nomandBackgroundTuning).toEqual(nomandBackgroundTuning);
+    });
+
     it('round-trips a Diorama-only short code including geometry child switches', () => {
         const code = compressConfig({ dioramaTuning: sampleConfig.dioramaTuning });
         const decoded = decompressConfig(code);
@@ -403,7 +427,9 @@ describe('Visual Settings Import and Export', () => {
         };
         const decoded = decompressConfig(compressConfig({ temperaTuning }));
 
-        expect(decoded.temperaTuning).toEqual(temperaTuning);
+        // 旧的单独短码字段不带 render（分辨率与抗锯齿的覆盖随 visualizerTunings 那一包走），导入时本机的保留。
+        const { render: _render, ...carried } = temperaTuning;
+        expect(decoded.temperaTuning).toEqual(carried);
     });
 
     it('gracefully throws error on invalid configuration input strings', () => {

@@ -10,12 +10,14 @@ import { type AudioEffectChain } from '../../../../services/audioEffects/effectC
 import { buildPlaybackGraph } from '../../../../services/playbackGraph';
 import { cachePlayedTrackAssets } from '../../../../services/playedTrackCache';
 import { registerPlaybackFadeGraph } from '../../../../services/playbackFade';
+import { registerRoomSlot } from '../../../../services/sceneSound/roomStage';
+import { applySavedAudioOutputToContext } from '../../../../services/audioOutputSink';
 import { rampGain, type AutomixDeckChain } from '../../../../services/automix/crossfadeGraph';
 import { onTrackProfile } from '../../../../services/automix/profileService';
 import { onPlayWrapped } from '../../../../services/volumeBalance/balanceMeter';
 import { createBalancePlay } from '../../../../services/volumeBalance/balancePlay';
 import { onBalanceRecord } from '../../../../services/volumeBalance/balanceRecords';
-import { setStatusMessage as setStatusMsg } from '../../../../stores/useStatusMessageStore';
+import { sayStatusResult } from '../../../../stores/useStatusMessageStore';
 import { useAudioSettingsStore } from '../../../../stores/useAudioSettingsStore';
 import { setPlayerState, setReplayGainAppliedDb, setReplayGainEstimated } from '../../../../stores/usePlaybackStore';
 import { useTranslation } from 'react-i18next';
@@ -177,9 +179,14 @@ export function usePlaybackAudioBridge({
         // not let this run twice, because createMediaElementSource throws on a second call.
         if (!audioRef.current || audioContextRef.current) return;
         try {
+            try {
+                const nav = navigator as Navigator & { audioSession?: { type: string } };
+                if (nav.audioSession) nav.audioSession.type = 'playback';
+            } catch { /* audioSession unsupported */ }
             const AudioContextClass = window.AudioContext || (window as Window & typeof globalThis & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
             const ctx = new AudioContextClass();
             audioContextRef.current = ctx;
+            void applySavedAudioOutputToContext(ctx, useAudioSettingsStore.getState().audioOutputDeviceId);
 
             const analyser = ctx.createAnalyser();
             analyser.fftSize = 2048;
@@ -197,6 +204,8 @@ export function usePlaybackAudioBridge({
             // Hands the transport its own fade node; until this runs (or if setup fails) pause and
             // resume see no graph and fall back to plain element pause/play.
             registerPlaybackFadeGraph({ context: ctx, gain: fadeNode });
+            // Where a scene's room goes when one is shown with its sound on; nothing is wired until then.
+            registerRoomSlot({ context: ctx, from: fadeNode, to: gainNode });
             effectChainRef.current = effectChain;
             if (!decksConnected) {
                 console.warn('[AudioContext] Deck setup incomplete, automix will stay idle');
@@ -397,14 +406,14 @@ export function usePlaybackAudioBridge({
                             }
 
                             if (error.name === 'NotAllowedError') {
-                                setStatusMsg({ type: 'info', text: t('status.clickToPlay') });
+                                sayStatusResult({ type: 'info', text: t('status.clickToPlay'), channel: 'playback-load' });
                                 setPlayerState(PlayerState.PAUSED);
                             }
                         });
                 }
             }
         }
-    }, [audioRef, audioSrc, getTargetPlaybackVolume, isAutoplayHeld, isLyricsLoading, setPlayerState, setStatusMsg, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
+    }, [audioRef, audioSrc, getTargetPlaybackVolume, isAutoplayHeld, isLyricsLoading, setPlayerState, setupAudioAnalyzer, shouldAutoPlayRef, suppressAutoplayRef, syncOutputGain, t]);
 
     // Tells this bridge that the active deck ALREADY holds `src` and is sounding it, so the next time
     // `audioSrc` settles on that value the reload effect above treats it as a no-op instead of calling

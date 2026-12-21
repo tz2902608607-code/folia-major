@@ -9,11 +9,14 @@ import type { SongResult } from '@/types';
 // a new song is being set up, is not the new song's start.
 
 vi.mock('@/services/onlineMusic/omni', () => ({
-    omni: { isPreviewAudioSource: (url: string) => url.includes('trial') },
+    omni: {
+        isPreviewAudioSource: (url: string) => url.includes('trial'),
+        previewNoticeKey: () => 'status.songPreviewOnly',
+    },
 }));
 
 const { notePreviewPlaying } = await import('@/components/app/playback/source/previewNotice');
-const { askForSong, makeSongCurrent, showSong, withdrawAsk } = await import('@/components/app/playback/currentSong');
+const { askForSong, makeSongCurrent, showSong, startOfAskedSong, withdrawAsk } = await import('@/components/app/playback/currentSong');
 const { setAudioSrc } = await import('@/stores/usePlaybackStore');
 const { setStatusMessage, useStatusMessageStore } = await import('@/stores/useStatusMessageStore');
 
@@ -41,7 +44,7 @@ describe('notePreviewPlaying', () => {
 
     it('tells once per start of the song, with the platform\'s mark', () => {
         play(songOf('1'), clipOf('1'));
-        expect(told()).toEqual({ type: 'info', text: 'status.songPreviewOnly', providerId: 'netease' });
+        expect(told()).toEqual({ type: 'info', text: 'status.accountLimited', subtitle: 'status.songPreviewOnly', providerId: 'netease' });
 
         // A pause and a resume, then the recovery's new address for the same song.
         notePreviewPlaying(clipOf('1'), t);
@@ -51,7 +54,7 @@ describe('notePreviewPlaying', () => {
 
         // The song played again.
         play(songOf('1'), clipOf('1', 2));
-        expect(told()).toMatchObject({ text: 'status.songPreviewOnly' });
+        expect(told()).toMatchObject({ text: 'status.accountLimited', subtitle: 'status.songPreviewOnly' });
     });
 
     it('says nothing for a URL that is not a clip', () => {
@@ -80,7 +83,7 @@ describe('notePreviewPlaying', () => {
         told();
 
         askForSong(songOf('6'));
-        withdrawAsk(songOf('6'));
+        withdrawAsk(songOf('6'), startOfAskedSong());
         notePreviewPlaying(clipOf('5'), t);
         expect(told()).toBeNull();
     });
@@ -100,6 +103,6 @@ describe('notePreviewPlaying', () => {
 
         setAudioSrc(clipOf('8'));
         notePreviewPlaying(clipOf('8'), t);
-        expect(told()).toMatchObject({ text: 'status.songPreviewOnly' });
+        expect(told()).toMatchObject({ text: 'status.accountLimited', subtitle: 'status.songPreviewOnly' });
     });
 });

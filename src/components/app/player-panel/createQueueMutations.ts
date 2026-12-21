@@ -56,7 +56,7 @@ export const createQueueMutations = ({
             setStatusMsg({
                 type: 'success',
                 text: queueAddBehavior === 'next' ? t('status.insertedToNext') : t('status.queueUpdated'),
-                nonce: Date.now(),
+                channel: 'queue-edit',
                 durationMs: 1200,
             });
         }
@@ -117,13 +117,15 @@ export const createQueueMutations = ({
         setStatusMsg({
             type: 'success',
             text: t(statusKey).replace('{{count}}', String(result.affectedCount)),
-            nonce: Date.now(),
+            channel: 'queue-edit',
             durationMs: 1600,
         });
         return true;
     };
 
     return {
+        /** 整个换成这个顺序（速记簿「播放队列」页的拖动排序与批量操作）：和其余就地编辑同一条路。 */
+        setQueueOrder: updateQueueOrder,
         addNavidromeSongsToQueue,
         applyQueueBatchOperation,
         removeQueueSong,

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// @builtin-sources
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Stores read localStorage at import time; see foliumUiRegistries.test.ts.
@@ -35,6 +36,7 @@ import { reportYieldedQueue } from '@/services/wholeQueueWrites';
 // Through the registry, as the palette loads its commands (the command modules import one another).
 import { COMMAND_PALETTE_COMMANDS } from '@/components/command-palette/commandRegistry';
 import type { ModRuntimeInfo } from '@/mods/types';
+import { hostQqSong } from '../helpers/qqSource';
 
 // test/unit/mod-system/foliumQueueReplace.test.ts
 // Folium 1.7 folium.playback.replaceQueue, end to end: the service's checks (permission, window,
@@ -71,6 +73,7 @@ const appActions = (): FoliumAppActions => ({
     play: vi.fn(), pause: vi.fn(), toggle: vi.fn(), seek: vi.fn(), seekToLyricTime: vi.fn(),
     next: vi.fn(), previous: vi.fn(), playSong: vi.fn(), playQueueSong: vi.fn(), enqueue: vi.fn(),
     navigateToPlayer: vi.fn(), navigateToHome: vi.fn(),
+    navigateBackFromPlayer: vi.fn(), navigateBackFromLattice: vi.fn(), backCollection: vi.fn(), closeSearchView: vi.fn(),
     shuffleQueue: vi.fn(), toggleLike: vi.fn(), openVolume: vi.fn(),
     isLiked: false, controlsDisabled: false, isLyricsLoading: false,
     persistQueue: vi.fn(async () => undefined), refreshQueuePrefetch: vi.fn(),
@@ -188,9 +191,11 @@ describe('replaceQueue: the calls the service refuses', () => {
 describe('replaceQueue: a replacement', () => {
     it('puts the very songs behind the refs in, in order, duplicates and songs marked unavailable included, and plays nothing', async () => {
         render();
-        const takenDown = {
-            ...song('t'), sourceRef: { kind: 'online', providerId: 'netease', mediaId: 't' }, privilege: { st: -200, pl: 0 },
-        } as SongResult;
+        // A QQ song carrying the taken-down bit (action.switch bit 27): QQ's source mod marks it unavailable.
+        const takenDown = hostQqSong({
+            id: 1, mid: '003rJSwm3TechU', title: 'song t', singer: [], album: { id: 1, mid: '0016l2F430zMux', name: '' },
+            action: { switch: 141671807 },
+        }) as SongResult;
         expect(isSongUnavailable(takenDown)).toBe(true);
         usePlaybackStore.setState({ playQueue: [a, b], currentSong: a, playerState: PlayerState.PLAYING, audioSrc: 'https://audio.test/a' });
 

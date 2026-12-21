@@ -12,11 +12,20 @@ import { getGlowWordLineContainerMotion, resolveGlowWordRenderProfile } from '..
 import {
     EMPTY_PARTITA_LAYOUT,
     PARTITA_PREHEAT_WINDOW,
-    type PartitaSequentialLayout,
-    getOrBuildPartitaLayout,
+    PartitaLayoutCache,
     resolvePartitaTuning,
 } from './partitaLayout';
 import { PartitaChunk } from './PartitaChunk';
+import { OVERLAP_FIT_LINE_ATTRIBUTE, useOverlapFit } from '../useOverlapFit';
+import { measureGlowWordWidth } from '../glowWordOverlap';
+import { resolveThemeFontStack, resolveThemeFontWeight } from '../../../utils/fontStacks';
+import { resolveLyricTextDirection } from '../../../utils/lyrics/textDirection';
+import { buildPartitaWordConfigs } from './partitaLayout';
+import { getPartitaOverlapSpacing, type PartitaRowSpacing } from './partitaOverlap';
+import { useStrokeWriteSource } from '../fontStrokes/useStrokeWriteSource';
+
+/** Words are measured at this size and divided back down to em. */
+const OVERLAP_MEASURE_PX = 100;
 
 // This one is still word-driven, but unlike Classic it needs to pre-build a column/chunk structure first.
 // The flow is basically: ask runtime for the active line, optionally preheat the upcoming line,
@@ -51,13 +60,24 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
         subtitleUpcomingLyricsBlur,
         isPlayerChromeHidden = false,
         hideTranslationSubtitle = false,
-        showSubtitleTranslation = true,
-        subtitleContentMode,
+        subtitleOverlayLayout,
+        staticMode = false,
     } = props;
     const { t } = useTranslation();
     const [windowHeight, setWindowHeight] = useState(800);
     const resolvedPartitaTuning = useMemo(() => resolvePartitaTuning(partitaTuning), [partitaTuning]);
-    const layoutCacheRef = useRef<Map<string, PartitaSequentialLayout>>(new Map());
+    // 手写笔画：开关开着时才登记笔画服务；关着是 null，GlowWord 照原样渲染
+    const handwriting = useStrokeWriteSource(
+        resolvedPartitaTuning.handwriting === true && showText && !staticMode,
+        theme,
+        resolveThemeFontWeight(theme, 700),
+        lines,
+    );
+    const layoutCacheRef = useRef<PartitaLayoutCache | null>(null);
+    if (layoutCacheRef.current === null) {
+        layoutCacheRef.current = new PartitaLayoutCache();
+    }
+    const layoutCache = layoutCacheRef.current;
 
     useEffect(() => {
         setWindowHeight(window.innerHeight);
@@ -85,8 +105,8 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             return EMPTY_PARTITA_LAYOUT;
         }
 
-        return getOrBuildPartitaLayout(layoutCacheRef.current, activeLine, theme, windowHeight, resolvedPartitaTuning);
-    }, [activeLine, theme, windowHeight, resolvedPartitaTuning]);
+        return layoutCache.getOrBuild(activeLine, theme, windowHeight, resolvedPartitaTuning);
+    }, [activeLine, layoutCache, theme, windowHeight, resolvedPartitaTuning]);
 
     const nextLineRef = useRef<Line | null>(upcomingLine);
     useEffect(() => {
@@ -103,10 +123,38 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             return;
         }
 
-        getOrBuildPartitaLayout(layoutCacheRef.current, nextLine, theme, windowHeight, resolvedPartitaTuning);
+        layoutCache.getOrBuild(nextLine, theme, windowHeight, resolvedPartitaTuning);
     });
 
-    const densityScale = sequentialLayout.totalGraphemes > 40 ? 0.8 : 1;
+    // avoidOverlap: every chunk's gaps, worked out once per line from its words measured in em.
+    const overlapSpacing = useMemo<Map<string, PartitaRowSpacing> | null>(() => {
+        if (!resolvedPartitaTuning.avoidOverlap) return null;
+        const fontStack = resolveThemeFontStack(theme);
+        const fontWeight = resolveThemeFontWeight(theme, 700);
+        const spacing = new Map<string, PartitaRowSpacing>();
+        sequentialLayout.columns.forEach(column => {
+            const rows = column.words.map(({ displayWords, config }) => ({
+                widthsEm: displayWords.map(w => measureGlowWordWidth(w.text, OVERLAP_MEASURE_PX, fontStack, fontWeight) / OVERLAP_MEASURE_PX),
+                wordConfigs: buildPartitaWordConfigs(displayWords, config, theme.animationIntensity),
+                config,
+                rtl: resolveLyricTextDirection(displayWords.map(w => w.text).join(' ')) === 'rtl',
+            }));
+            getPartitaOverlapSpacing(rows).forEach((rowSpacing, index) => {
+                spacing.set(column.words[index].config.id, rowSpacing);
+            });
+        });
+        return spacing;
+    }, [resolvedPartitaTuning.avoidOverlap, sequentialLayout, theme]);
+
+    // With avoidOverlap the spaced-out line may outgrow the lyric area; it then shrinks to fit.
+    const lyricAreaRef = useRef<HTMLDivElement>(null);
+    const overlapFit = useOverlapFit(
+        Boolean(resolvedPartitaTuning.avoidOverlap),
+        activeLine?.startTime,
+        lyricAreaRef,
+        [sequentialLayout, lyricsFontScale, windowHeight, theme],
+    );
+    const densityScale = (sequentialLayout.totalGraphemes > 40 ? 0.8 : 1) * overlapFit;
     const mainFontSize = `clamp(${(2.5 * densityScale * lyricsFontScale).toFixed(3)}rem, ${(5.5 * densityScale * lyricsFontScale).toFixed(3)}vw, ${(4.5 * densityScale * lyricsFontScale).toFixed(3)}rem)`;
     const emptyFontSize = `clamp(${(1.2 * lyricsFontScale).toFixed(3)}rem, ${(2.8 * lyricsFontScale).toFixed(3)}vw, ${(1.9 * lyricsFontScale).toFixed(3)}rem)`;
     const translationFontSize = `clamp(${(1.05 * lyricsFontScale).toFixed(3)}rem, ${(2.2 * lyricsFontScale).toFixed(3)}vw, ${(1.2 * lyricsFontScale).toFixed(3)}rem)`;
@@ -145,6 +193,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
             sharedProps={props}
         >
             <motion.div
+                ref={lyricAreaRef}
                 className="relative z-10 w-full h-[70vh] flex items-center justify-center p-8 pointer-events-none will-change-transform"
                 animate={lyricContainerFloat.animate}
                 transition={lyricContainerFloat.transition}
@@ -160,18 +209,20 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
                             custom={!showText}
                             variants={{ leave: (hidden: boolean) => (hidden ? TEXT_HIDDEN_EXIT : activeLineContainerMotion.exit) }}
                             exit="leave"
+                            {...{ [OVERLAP_FIT_LINE_ATTRIBUTE]: activeLine.startTime }}
                             className="flex flex-row-reverse items-stretch justify-center w-full max-w-5xl"
                             style={{
                                 perspective: `${sequentialLayout.lineConfig.perspective}px`,
                                 gap: sequentialLayout.lineConfig.columnGap,
-                                minHeight: '320px',
+                                // The fit measures the content: the line is centred either way.
+                                minHeight: overlapSpacing ? undefined : '320px',
                             }}
                         >
                             {sequentialLayout.columns.map((column) => {
                                 return (
                                     <div
                                         key={column.id}
-                                        className="relative flex min-h-[24rem] min-w-[3.8rem] items-center justify-center px-3"
+                                        className={`relative flex ${overlapSpacing ? '' : 'min-h-[24rem] '}min-w-[3.8rem] items-center justify-center px-3`}
                                     >
                                         <div className="relative z-10 flex flex-col items-center justify-start">
                                             {column.words.map(({ chunkWords, displayWords, config, order, rowIndex }) => (
@@ -189,7 +240,9 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
                                                     renderProfile={activeLineRenderProfile}
                                                     isChorus={activeLine.isChorus}
                                                     showGuideLines={resolvedPartitaTuning.showGuideLines}
+                                                    overlapSpacing={overlapSpacing?.get(config.id)}
                                                     fontSize={mainFontSize}
+                                                    handwriting={handwriting}
                                                 />
                                             ))}
                                         </div>
@@ -232,8 +285,7 @@ const VisualizerPartita: React.FC<VisualizerPartitaProps> = (props) => {
                 subtitleFontScale={subtitleFontScale}
                 isPlayerChromeHidden={isPlayerChromeHidden}
                 hideTranslationSubtitle={hideTranslationSubtitle}
-                showSubtitleTranslation={showSubtitleTranslation}
-                subtitleContentMode={subtitleContentMode}
+                subtitleOverlayLayout={subtitleOverlayLayout}
             />
         </VisualizerShell>
     );

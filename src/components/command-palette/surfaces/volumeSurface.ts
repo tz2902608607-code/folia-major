@@ -4,7 +4,7 @@ import { useHifiSettingsStore } from '../../../stores/useHifiSettingsStore';
 
 // src/components/command-palette/surfaces/volumeSurface.ts
 // Declares the volume command's inline slider: a numeric input plus a panel body that previews
-// while dragging and commits on release.
+// while dragging and commits on release; its icon toggles mute.
 
 /**
  * On HiFi without software volume mpv plays at 100% and the DAC or amplifier sets the loudness, so the
@@ -21,7 +21,7 @@ export const hifiVolumeFixedText = (context: CommandPaletteContext) => (
 
 /** Says, in place of a volume change, that the volume is not Folia's to change while HiFi plays. */
 export const tellHifiVolumeFixed = (context: CommandPaletteContext) => {
-    context.shared.setStatusMsg({ type: 'info', text: hifiVolumeFixedText(context) });
+    context.shared.setStatusMsg({ type: 'info', text: hifiVolumeFixedText(context), channel: 'volume' });
 };
 
 export const volumeSurface: CommandPaletteSurface = {
@@ -48,5 +48,7 @@ export const volumeSurface: CommandPaletteSurface = {
         onVolumePreview: (volume: number) => {
             if (!isHifiVolumeFixed(context)) context.playback.previewVolume(volume);
         },
+        // Mute reaches mpv on its own, so the icon toggles it on fixed-volume HiFi too.
+        onToggleMute: () => context.playback.toggleMute(),
     }),
 };

@@ -55,7 +55,7 @@ core 按功能分文件夹：`account/`、`artist/`、`collection/`（含 `resou
 | state | `use*Store.ts` | zustand store：浏览会话、目录会话、隐藏项、当前 suite、外观动作注册 |
 | binding | 其余 `use*.ts(x)` | React hooks：订阅资源、读写会话、拿到动作、注册外观动作 |
 
-没写后缀的文件按 model 查：它去调 service 或读状态，分层检查当场失败。判断写在 `dev/mcp/ts-code-map/libraryLayers.mjs` 一处，`test/unit/library/layerBoundaries.test.ts`、`test/unit/stores/storeContract.test.ts` 和 `dev/mcp/ts-code-map/codemap.mjs` 的 `BOUNDARY_RULES` 都读它，违反会直接报错。
+没写后缀的文件按 model 查：它去调 service 或读状态，分层检查当场失败。判断写在 `dev/mcp/ts-code-map/libraryLayers.mjs` 一处，Dedicatus 的分层规则（D201–D211，`dev/dedicatus/rules.mjs` 的 `BOUNDARY_RULES` 和 `dev/dedicatus/importPins.mjs`）和 `test/unit/stores/storeContract.test.ts` 都读它，违反会直接报错。
 
 ## 环境与依赖注入
 
@@ -211,7 +211,7 @@ suite 可以为自己的「导航状态」（例如 bravais 的列表 / 目录�
 - **宿主怎么挂**：`GridViewOverlayHost` 经 `registry.resolveLibraryStage(store 的 suite)` 只挂**生效 suite** 的 stage（未知 id 生效的是 grid，grid 与 TUI 都没有 stage），挂载位 `app/LibrarySuiteStageSlot.tsx` 在首页容器之后、中性背景板与集合层之前，包 `Suspense`（fallback 为 null）。打开 / 关闭集合只换 props，不重挂；换 suite 时卸载（换成另一套带 stage 的 suite 时重挂）。首页外壳整个卸载时（播放页全屏约 350ms 后 `Home` 返回 null）stage 也卸载，跨卸载要保留的布局放进 sessionStorage 或模块级 store，并在 `layout.forget` 里能丢掉。设置弹窗盖在首页上时首页外壳**不卸载也不隐藏**（2026-10-09，用户要求）：首页层照常显示在设置的半透明遮罩下面（不淡出、不 `visibility: hidden`），只是不可交互（`isInteractive` 为假、首页层 `pointer-events: none`，键盘让给设置）；关掉设置原样回来，不重新入场、不重新请求。规则在 `components/app/presentation/buildHomeSurfacePresentation.ts`：`shouldKeepHomeMounted`（挂着）、`shouldRevealHomeSurface`（看得见：首页视图且没被面板盖住，或交接进 Lattice 期间）、`shouldShowHomeSurface`（可交互：首页视图且设置弹窗与面板都没盖着）。播放页上打开设置不受影响（首页本来就没显示）；面板盖着、回播放页、Lattice 照旧。
 - **背景板与首页**：渲染当前层（集合或歌手页）的 suite 正是挂着 stage 的那套时，宿主不渲染中性背景板，首页容器也不加 `visibility: hidden`（`aria-hidden` 与 `pointer-events: none` 照旧）；当前层回退到 grid 时与没有 stage 一样。规则是 `core/suite/libraryStage.ts` 的 `resolveLibraryLayerPresentation`。
 - **和 `transitions.Overlay` 的区别**：Overlay 是**每一套** suite 都常驻挂载的转场层，只拿到 `enabled`，`enabled=false`（降低动效、或当前层不归它）表示「不做转场」，承载不了常驻画面；stage 只在这套 suite 生效时挂载，是画面本身。网格的移形换影继续用 Overlay；有 stage 的 suite 一般不需要 Overlay。
-- **按需加载**：非默认 suite 的 stage 必须是 `React.lazy`（`test/unit/library/suiteEntries.test.ts` 按源码检查），没选它的用户不加载它的 chunk。
+- **按需加载**：非默认 suite 的 stage 必须是 `React.lazy`（D309，`dev/dedicatus/suiteEntries.mjs`），没选它的用户不加载它的 chunk。
 - **与 Lattice 的翻牌交接**（可选，manifest 的 `stageWallHandoff`）：进 / 出 Lattice 时 stage 与 Lattice 叠着换内容，而不是首页层瞬间卸载、Lattice 整层淡出。协议在 app 层的 `src/stores/useWallHandoffStore.ts`：stage 用 `registerHomePeer({ canHandoff, seeThrough, reduced })` 登记「首页墙」，App 的 director（`components/app/presentation/wallHandoffDirector.ts`）在视图切换的同一刻开会话；stage 按会话阶段（进 Lattice：closing → flipping；回来：waiting → flipping → opening）合上 / 张开缝与窗、翻出 / 翻进磁贴，用 `markHomeReady` 报准备好（进 Lattice 时带上起点与对齐信息，回来时带上有没有窗），回来时挂上就 `reportSeeThrough`。会话期间宿主让首页层留着（进）或 Lattice 留着（出），不跑首页层的 0.25s 淡入淡出；visualizer 的挂载多一条「交接要求挂着」（见下一节）。离开 Lattice 时 stage 还没挂上，宿主据 `registry.libraryStageHandsOffWall(suite)` 决定要不要让 Lattice 等它接手；不声明的 suite（grid / TUI）照旧。时间表与对齐几何在 wall 引擎的 `components/wall/wallHandoff.ts`，bravais 的实现见设计稿 §7「进 / 出 Lattice」。
 
 ### 遮挡播放页（`reportPlayerOcclusion`）
@@ -234,7 +234,7 @@ stage 用 `reportPlayerBackdrop({ lyrics, blur })` 告诉宿主：从它的透�
 suite 自己的外观操作（bravais 的缝等级、打开面板、定位正在播放、透光档位）不是 core 的资料动作，挂不到任何 surface 上，又不该占全局快捷键。它们走命令面板的 `suite-chrome` 作用范围。
 
 - **什么时候用**：只属于这套 UI 的呈现操作，别的 suite 没有对应物。core 的资料动作（播放、筛选、排序、删歌……）照旧走 grid / directory / artist surface；网格的三个局部动作（信息面板、曲目侧栏、编辑模式）仍是 grid surface 的 `extraActions`，不改造。
-- **manifest 声明**（静态，命令契约测试能枚举）：`chromeActions: [{ id, title, description, keywords, executeShortcut? }]`，类型 `LibrarySuiteChromeActionMeta`（`core/suite/suiteChrome.contract.ts`）。没有 `labelKey`：`id` 是 suite 内唯一的小写 kebab-case；`title` / `description` 只是缺译时的英文回退，正式文案写在 en / zh-CN / in 三份 locale 的 `commandPalette.commands.<命令 id>`（与其它命令同一约定，契约测试缺一份就红）。`keywords` 写英文与中文，不手写拼音、ASCII 关键词不照抄标题；拼音由构建期插件从中文生成，它只扫 `suites/<id>/entry.ts` 与同目录的 `chromeActions.ts`，所以声明只能放在这两种文件里。建索引时校验 id 格式、重复与空文案（`core/suite/suiteChrome.ts`）。
+- **manifest 声明**（静态，命令契约测试能枚举）：`chromeActions: [{ id, title, description, keywords, executeShortcut? }]`，类型 `LibrarySuiteChromeActionMeta`（`core/suite/suiteChrome.contract.ts`）。没有 `labelKey`：`id` 是 suite 内唯一的小写 kebab-case；`title` / `description` 只是缺译时的英文回退，正式文案写在 `src/i18n/locales/` 下每个语言文件的 `commandPalette.commands.<命令 id>`（与其它命令同一约定，契约测试缺一份就红）。`keywords` 写英文与中文，不手写拼音、ASCII 关键词不照抄标题；拼音由构建期插件从中文生成，它只扫 `suites/<id>/entry.ts` 与同目录的 `chromeActions.ts`，所以声明只能放在这两种文件里。建索引时校验 id 格式、重复与空文案（`core/suite/suiteChrome.ts`）。
 - **运行时注册**：suite 用 `useLibrarySuiteChromeRegistration({ suiteId, isInteractive, handlers })`（`core/suite/useLibrarySuiteChromeRegistration.ts`），`handlers` 是「动作 id → `{ isAvailable(): boolean; run(): void }`」，每次渲染可以给新对象（latest-ref，不重注册）。`isInteractive` 为假或组件卸载（换 suite）时注销；旧实例晚一步卸载不会清掉接手的新实例。store 是 `core/suite/useLibrarySuiteChromeStore`，命令面板经 `useCommandPaletteContext` 的 `scope.chrome` 读它。动作只描述做什么，不碰 DOM。
 - **命令 id 与可用性**：命令 id 为 `<suiteId>-<动作 id>`（`libraryChromeCommandId`），由 `createSuiteChromeCommand` 生成，group 为 `grid`。可用要同时满足：当前视图是首页（`suite-chrome` 作用范围要求 `view === 'home'`，集合层打开时也是首页视图）、注册着的正是这套 suite、它给了这条动作的实现且 `isAvailable()` 为真。执行时再问一次 `isAvailable()` 才调 `run()`。
 - **怎么进命令列表**：命令文件不 import registry（会把默认 suite 的整套组件拉进命令面板的模块图），所以命令不是静态声明的：`library/app/installLibrarySuiteChromeCommands` 在 bootstrap 渲染前（只在主窗口）用 registry 的可用 suite 生成命令，经 `commandRegistry.setSuiteChromeCommands` 装进列表（重复调用替换上一批）。契约测试与拼音覆盖测试用同一个 `buildSuiteChromeCommands(listLibrarySuites())` 自己生成并检查。Vitest 与 dev-probe 不经过 bootstrap：组件用例要从命令面板执行外观动作时，探针里先调一次 `installLibrarySuiteChromeCommands()`（幂等）。
@@ -262,10 +262,13 @@ suite 自己的外观操作（bravais 的缝等级、打开面板、定位正在
 
 | 动作 | 是什么 | 分级 | 用到的 core |
 | --- | --- | --- | --- |
-| `play` | 播放某一首（队列 = 当前筛选范围） | 基础 | `useCollectionActions().playTrack` |
+| `play` | 播放某一首（队列 = 视图的 `trackClickQueue`：默认整个集合，设置「点歌只播放筛选结果」开着时是当前筛选范围） | 基础 | `useCollectionActions().playTrack` |
 | `enqueue` | 某一首加入队列 | 基础 | `.enqueueTrack` |
 | `play-scope` | 播放当前筛选范围 | 基础 | `.playScope` |
+| `shuffle-scope` | 随机播放当前筛选范围（打乱后成为队列，第一首也是随机的） | 推荐 | `.shuffleScope`（端口 `playAll(tracks, { shuffle: true })`，打乱由宿主做）；能力与 `play-scope` 相同；命令面板的 `shuffle-play-filtered` 由 `buildCoreSurfaceParams` 的 `shufflePlayFiltered` 发布 |
 | `enqueue-scope` | 当前筛选范围加入队列 | 基础 | `.enqueueScope` |
+| `collect` / `collect-scope` | 某一首 / 当前筛选范围收进速记簿（不动队列的暂存区，出处记集合名） | 推荐 | `.collectTrack` / `.collectScope`（`useCollectionActions` 传 `collectionName`）；能力 `capabilities.collect`（宿主播放端口给了 `collectTracks`）；命令面板的 `collect-filtered` 由 `buildCoreSurfaceParams` 的 `collectFiltered` 发布 |
+| `save-to-playlist` | 某一首收藏到歌单：打开应用的歌单选择器（按歌自己的来源列歌单，在线歌还有「我喜欢」一行）。与只管 Navidrome 的 `add-to-playlist` 不同 | 推荐 | `.saveTrackToPlaylist`，能不能由 `.canSaveTrackToPlaylist(track)` 说（宿主播放端口给了 `pickPlaylistFor` / `canPickPlaylistFor`） |
 | `filter` | 按关键词筛选 | 基础 | `useLibrarySessionQuery` + 命令面板筛选框（`useGridCommandFilter`）；自己画输入框的 suite 在注册里给 `ownInput`（见第 4 步，bravais） |
 | `reload` | 跳过缓存重新拉取在线集合 | 推荐 | `.reload`，能力 `capabilities.reload` |
 | `resume-sync` | 后台补页中断后续传 | 推荐 | `.resumeSync`；快照的 `sync.status === 'interrupted'` |
@@ -276,8 +279,10 @@ suite 自己的外观操作（bravais 的缝等级、打开面板、定位正在
 | `delete-collection` | 删除歌单 / 文件夹 | 可选，需要确认 | `mutations.deleteCollection` |
 | `resync-folder` / `resync-all-folders` | 重新扫描文件夹 | 可选 | `mutations.resyncFolder` / `resyncAllFolders` |
 | `export-playlist` | 导出本地歌单 | 可选 | `mutations.exportPlaylist` |
+| `save-to-folia` | 把平台歌单 / 专辑（在线音源或 Navidrome）存成 Folia 歌单（打开宿主的对话框） | 可选 | `mutations.saveToFolia` |
+| `refresh-from-origin` | 转存来的 Folia 歌单从原歌单更新（打开宿主的对话框） | 可选 | `mutations.refreshFromOrigin` |
 | `edit-entity` / `organize-song-info` / `match-song` | 打开宿主的编辑 / 整理 / 匹配对话框 | 可选，几乎零成本（对话框由宿主提供） | `mutations.editEntity` / `organizeSongInfo` / `matchSong` |
-| `set-cover` | 打开宿主的集合封面对话框（本地文件夹 / 专辑 / 歌单的自定义封面：poster.png、上传、选一首歌的封面，或恢复默认） | 可选，几乎零成本（对话框由宿主提供） | `mutations.setCover`；能力 `capabilities.setCover`。封面本身由 core 解析好（首页分组、集合描述的 `coverUrl`、本地歌手页的专辑），suite 不必自己查；画曲目本身时用描述的 `automaticCoverUrl` |
+| `set-cover` | 打开宿主的集合封面对话框（本地文件夹 / 专辑 / 歌单的自定义封面：poster.png、上传、选一首歌的封面，或恢复默认） | 可选，几乎零成本（对话框由宿主提供） | `mutations.setCover`；能力 `capabilities.setCover`。封面本身由 core 解析好（首页分组、集合描述的 `coverUrl`、本地歌手页的专辑），suite 不必自己查；画曲目本身时，自己没封面的歌用描述的 `automaticCoverUrl`（本地专辑是专辑借给这些歌的那张，设了自定义专辑封面就是它，与播放器、列表行一致；自带封面的歌照旧画自己的） |
 | `daily-date` | 切换每日推荐的历史日期 | 可选 | `mutations.setDailyDate` |
 | `add-to-playlist` / `create-playlist` | 加入 / 新建 Navidrome 歌单 | 可选，需要歌单选择器 | `mutations.addToPlaylist` / `createPlaylist` |
 | `open-album` / `open-artist` | 打开曲目上的专辑 / 歌手（嵌套压栈） | 推荐 | `resolveTrackAlbumLink` / `resolveTrackArtistLinks`（`core/shared/trackLinks`，在线曲目注入 `canResolveSongCatalogRef`）→ `onOpenAlbum` / `onOpenArtist` |
@@ -308,6 +313,7 @@ suite 自己的外观操作（bravais 的缝等级、打开面板、定位正在
 | `directory-rescan-root` / `directory-remove-root` / `directory-clear-ignore` | 导入根的重扫、移除，恢复被忽略的文件夹 | 可选 | 同上 |
 | `home-import-folder` / `home-refresh-folders` / `home-import-playlist` | 导入文件夹、刷新、导入歌单文件 | 可选 | `useLibraryHomeActions` |
 | `home-refresh-navidrome` | 刷新 Navidrome 概览 | 可选 | `useLibraryHomeNavidrome().refresh` |
+| `explore-collect` / `explore-save-to-playlist` | 探索页歌曲卡片上的加入速记簿、收藏到歌单 | 可选 | 首页 props 的 `playback`（`collectTracks`、`pickPlaylistFor` / `canPickPlaylistFor`） |
 
 隐藏项的规则由 core 统一：只有「歌单类」条目能隐藏；隐藏按来源分作用域；隐藏的条目不出现在浏览、筛选和任何批量范围里，只在「管理隐藏」视图里能看到。UI 只负责显示和切换。
 
@@ -323,9 +329,11 @@ suite 自己的外观操作（bravais 的缝等级、打开面板、定位正在
 | `open-album` | 打开歌手的某张专辑 | 基础 | `artistAlbumLink(album, collection)` → `onOpenAlbum` |
 | `filter` | 按名字筛选专辑 | 推荐 | `useLibrarySessionQuery` |
 | `play-scope` / `enqueue-scope` | 播放全部热门歌曲 / 整批加入队列 | 推荐 | `playback.enqueueAll(tracks, { suppressToast: true })` 返回实际收下的条数 |
+| `shuffle-scope` | 随机播放热门歌曲（打乱后成为队列） | 推荐 | `useArtistView().actions.shuffleScope`（端口 `playAll(tracks, { shuffle: true })`）；能力与 `play-scope` 相同；命令面板的 `shuffle-top-songs` |
 | `open-artist` | 打开歌曲上的其他歌手 | 推荐 | `onOpenArtist` |
 | `reload` / `resume-sync` | 加载失败时重试、专辑分页中断时续页 | 推荐 | `resource.reload()` / `resource.retryAlbums()` |
 | `edit-entity` | 编辑本地歌手实体 | 可选 | `onEditEntity`（对话框由宿主提供） |
+| `open-all-songs` | 打开在线歌手的「全部歌曲」（热门之外还有歌时；#918） | 可选 | `useArtistView` 的 `actions.openAllSongs()`：用 `artistSongsCollection` 拼出一层在线集合（type `artist_songs`）交给宿主的 `onOpenCollection`，由集合页渲染 |
 
 歌手资源的状态：`idle` / `loading` 显示加载中；`ready` 但没有 `detail` 是空态；`error` 显示加载失败。
 
@@ -354,8 +362,8 @@ App 创建一个 controller（`app/useLibraryAccountController.ts`，App 卸载�
 | 字段 | 内容 |
 | --- | --- |
 | `providers` / `activeProviderId` | provider 列表 × 账户 store；当前平台已回落（存的平台不在列表里时是默认平台，`resolveActiveProviderId`） |
-| `login` | 当前登录会话，同一时间最多一个：`phase`（`resolving-methods` / `choosing-method` / `ready` / `loading`，以及 provider 轮询回的状态）、`methods` 与 `selectedMethodId`、`inBrowser`（在浏览器里确认，没有二维码）与 `codeImage`、`canReopenLoginPage`、`failure`（分好类的失败，见下）、`selfCheck`、`localService`（登录要靠的本地服务：可不可用、没起来、正在重启）、`texts`（平台自己的登录标题与说明） |
-| `pendingSwitch` | 待确认切换 `{ id, from, to, reason }`，`reason` 是 `switch` 或 `activate-after-login` |
+| `login` | 当前登录会话，同一时间最多一个：`phase`（`resolving-methods` / `choosing-method` / `ready` / `form` / `loading`，以及 provider 轮询回的状态）、`methods` 与 `selectedMethodId`、`inBrowser`（在浏览器里确认，没有二维码）与 `codeImage`、`canReopenLoginPage`、`failure`（分好类的失败，见下）、`selfCheck`、`localService`（登录要靠的本地服务：可不可用、没起来、正在重启）、`texts`（平台自己的登录标题与说明） |
+| `pendingSwitch` | 待确认切换 `{ id, from, to, reason }`，`reason` 是 `switch` 或 `activate-after-login`。切换不再先问（队列可以混着几个平台的歌，切换不拿走它们），眼下恒为 `null` |
 | `logout` | 登出进度，同一时间最多一个在途（含问用户的那一会儿） |
 | `lastLoginCompletion` | 最近一次登录确认的结局（`completed` / `refresh-failed` / `activation-declined`），登录窗口据它放登录成功的动画 |
 
@@ -364,19 +372,19 @@ App 创建一个 controller（`app/useLibraryAccountController.ts`，App 卸载�
 | 动作 | 语义 | 结果 |
 | --- | --- | --- |
 | `selectProvider(id)` | 选平台：未配置或不在列表 → 不可用；能直接切（已登录 / 无需登录）→ `requestSwitch`；否则 `startLogin` | `unavailable` / `switch` / `login`，后两支带各自的结果 |
-| `requestSwitch(id)` | 同平台直接 `switched`（`changed: false`）；否则生成 `pendingSwitch` 等用户答复，已有的待确认请求按 `declined`（`superseded`）结算 | 用户答复后才 resolve：`switched` / `declined`（`cancelled` / `superseded` / `disposed`）/ `unavailable` |
-| `confirmSwitch(requestId)` / `cancelSwitch(requestId)` | 按请求 id 结算 | `confirmed` / `cancelled`；过期的 id 返回 `stale` |
-| `startLogin(id)` | 先停掉旧会话；解析登录方式（带竞态代次），多方式停在 `choosing-method` | `started`（`step` 为 `choosing-method` / `ready` / `started`）/ `superseded` / `unavailable` |
-| `selectLoginMethod(methodId)` / `retryLogin()` | 在当前会话里重新开始，旧会话的 key 单独取消；重试保留已选的方式 | `requested` / `no-session` / `rejected`（`unknown-method` / `method-required` / `cooling-down` / `not-retryable`） |
+| `requestSwitch(id)` | 同平台直接 `switched`（`changed: false`）；否则不问，直接切 | `switched` / `declined`（`disposed`）/ `unavailable` |
+| `confirmSwitch(requestId)` / `cancelSwitch(requestId)` | 没有待确认的切换 | 一律 `stale` |
+| `startLogin(id)` | 先停掉旧会话；解析登录方式（带竞态代次），多方式停在 `choosing-method`，标了 `preferred` 的扫码登录当场用那一种开始 | `started`（`step` 为 `choosing-method` / `ready` / `form` / `started`）/ `superseded` / `unavailable` |
+| `selectLoginMethod(methodId)` / `retryLogin()` | 在当前会话里重新开始，旧会话的 key 单独取消；重试保留已选的方式。选中自带表单的方式（`LoginMethod.form`）时只停下旧会话、停在 `form`，由表单提交（`submitFormLogin` 带上方式的 id） | `requested` / `no-session` / `rejected`（`unknown-method` / `method-required` / `cooling-down` / `not-retryable`） |
 | `openLoginPage()` | 浏览器登录时再打开一次登录页 | `opened` / `failed` / `no-session` / `rejected`（`not-reopenable`） |
 | `closeLogin()` | 停轮询、取消会话、清快照（同步） | `closed` / `no-session` |
 | `restartLocalService()` | 只在本地服务可重启时（`canRestartLocalService`）；恢复运行且登录没有自己走下去时重新开始 | `resumed` / `still-down` / `no-session` / `rejected`（`not-restartable`） |
 | `buildLoginDiagnosticReport()` | 诊断报告文本 | `ok` / `no-session` |
-| `logout(id)` | 只对已登录的平台（`resolveLogoutEligibility`）；先经宿主端口问用户，再走 per-provider logout；退出当前平台且播放器里有歌时会清空播放器 | `logged-out` / `cancelled` / `rejected`（`unknown-provider` / `not-authenticated`）/ `busy` / `failed` |
+| `logout(id)` | 只对已登录的平台（`resolveLogoutEligibility`）；先经宿主端口问用户（播放器里有这个平台的歌时说一句它们会被移出），答应后宿主端口 `dropSongsOf(id)` 把这个平台的歌移出播放器（正在放的是它的就停下，别的歌留着），再走 per-provider logout | `logged-out` / `cancelled` / `rejected`（`unknown-provider` / `not-authenticated`）/ `busy` / `failed` |
 
-确认切换后的顺序：清掉 `pendingSwitch` → 宿主端口 `resetForProviderSwitch(next, previous)`（清 automix 尾音、audio、队列、歌词、prefetch、track profile、搜索运行态与集合导航；抛错只记日志，照样切换）→ 作废上一个平台的在途请求（默认装配是 `omni.invalidateActiveRequests()`）→ 写当前平台 → `reason` 为 `switch` 时刷新新账户。`requestSwitch` 的 Promise 在刷新之后才 resolve。
+切换的顺序：宿主端口 `leaveProvider(previous, next)`（退出私人 FM，已经排进队列的歌留着当普通队列；收起集合导航；队列、正在放的歌、搜索都不动；抛错只记日志，照样切换）→ 作废上一个平台的在途请求（默认装配是 `omni.invalidateActiveRequests()`）→ 写当前平台 → `reason` 为 `switch` 时刷新新账户。`requestSwitch` 的 Promise 在刷新之后才 resolve。
 
-登录确认后的链路：会话的确认回调只刷新账户。刷新返回 `false` 或抛错 → 会话回到 `error`，界面重新显示失败；成功且登录的不是当前平台 → 回调结束后发起 `reason: 'activate-after-login'` 的待确认切换；用户拒绝时结局是 `activation-declined`，登录本身仍成功。刷新期间登录被关掉或换了，不再发起激活确认。
+登录确认后的链路：会话的确认回调只刷新账户。刷新返回 `false` 或抛错 → 会话回到 `error`，界面重新显示失败；成功且登录的不是当前平台 → 回调结束后以 `reason: 'activate-after-login'` 直接切过去（不再刷新）。刷新期间登录被关掉或换了，不再切换。
 
 单一在途登录：新的 `startLogin` 先停掉旧会话再解析方式，旧会话不会在后台替旧平台确认登录；解析方式期间又来一次 `startLogin`，前一次返回 `superseded`。
 
@@ -388,11 +396,11 @@ App 创建一个 controller（`app/useLibraryAccountController.ts`，App 卸载�
 
 自检：会话进入失败后，provider 有自检能力（`canRunLoginSelfCheck`）就自动跑一次 `runLoginSelfCheck`，快照的 `selfCheck` 先是 running，结果回来后带上结构化结果与结论（`core/account/loginSelfCheckRules` 的 `resolveLoginSelfCheckVerdict`）；新一轮开始时晚到的结果作废。
 
-寿命：controller 与登录窗口都属于 App，换 suite 不重建，登录会话与待确认切换都在 controller 里，所以登录进行中切换 suite，窗口照常开着，新 suite 接着显示同一个待确认请求。account surface 的宿主 `app/LibraryAccountHost.tsx` 挂在首页外壳 `components/app/Home.tsx` 里，首页整个卸载时关闭登录会话、把待确认切换按取消结算。启动恢复会话时直接写当前平台，不经确认。
+寿命：controller 与登录窗口都属于 App，换 suite 不重建，登录会话在 controller 里，所以登录进行中切换 suite，窗口照常开着。account surface 的宿主 `app/LibraryAccountHost.tsx` 挂在首页外壳 `components/app/Home.tsx` 里，首页整个卸载时关闭登录会话。启动恢复会话不改当前平台：恢复的那首歌按它自己的平台播放。
 
 ### account surface
 
-登录不在 account surface 里：七个账户动作里的登录、选方式、诊断、重启本地服务都由登录窗口答复，与当前 suite 无关。account surface 要答复的只剩切换确认。确认会阻塞流程，必须有人答复，所以 account surface **整体回退**：当前 suite 没有 `account` surface 就由 grid 的 `GridAccountSurface` 答复（bravais 就是）；声明了 `account` surface 就必须列全三个基础动作，缺一个时建 suite 索引直接抛错（`core/suite/librarySuites.ts` 的 `LIBRARY_ACCOUNT_REQUIRED_ACTION_IDS`）。
+登录不在 account surface 里：七个账户动作里的登录、选方式、诊断、重启本地服务都由登录窗口答复，与当前 suite 无关。account surface 要答复的只剩切换确认（眼下切换不再确认，它不会出现；surface 与动作留给以后需要先问一句的切换）。确认会阻塞流程，必须有人答复，所以 account surface **整体回退**：当前 suite 没有 `account` surface 就由 grid 的 `GridAccountSurface` 答复（bravais 就是）；声明了 `account` surface 就必须列全三个基础动作，缺一个时建 suite 索引直接抛错（`core/suite/librarySuites.ts` 的 `LIBRARY_ACCOUNT_REQUIRED_ACTION_IDS`）。
 
 | 动作 | 是什么 | 分级 | 谁画 |
 | --- | --- | --- | --- |
@@ -413,7 +421,7 @@ account surface 只在 `pendingSwitch` 非空时渲染内容。它不是一页�
 
 写首页上的账户入口与 account surface 时：
 
-- 不要调 Omni 的登录 / 登出接口，也不要读 `useOnlineProviderAccountStore`、`useNeteaseApiStatusStore`，数据和动作都来自 controller；要登录就调 `openLoginWindow`，不要自己画登录界面。
+- 不要调 Omni 的登录 / 登出接口，也不要读 `useOnlineProviderAccountStore`，数据和动作都来自 controller；要登录就调 `openLoginWindow`，不要自己画登录界面。
 - 确认框按下确认后立即收起：`confirmSwitch` 同步清掉 `pendingSwitch`，不要 `await confirmSwitch` 再关框（它要等清理与刷新走完）。
 - 登出入口的可用性用 `core/account/accountRules` 的 `canLogoutProvider`，且 `logout.status` 不是 `pending`；与 controller 的判定、登录窗口、AccountTab 一致。
 - 键盘只在 `isInteractive` 为真且确认框显示着时接。`isInteractive` 是首页外壳层的值，集合层打开时可能仍为真；确认框在最上层时，挂 `data-folia-keyboard-window` 让底下的页面按键与全局热键让路。独占不带修饰键的按键可以复用 `src/hooks/useExclusiveKeyLayer`。
@@ -441,7 +449,7 @@ account surface 只在 `pendingSwitch` 非空时渲染内容。它不是一页�
 
 | 页面 | grid（默认、回退） | bravais（正式新 UI） | tui（开发验证） |
 | --- | --- | --- | --- |
-| home | 全部 15 个动作；没人登录时的登录面板与右下角的切换器（都打开登录窗口） | 全部 15 个动作；六个页签各是一面墙（F6 整墙出场 / 入场），探索页签的条目照网格的探索拼贴的排法铺在墙上（`BravaisHomeExplore.tsx`，墙形 `bravaisWallShape.ts`），本地四行与 Navidrome 分区是缝里的二级切换；每个页签都有当前页过滤（墙上打字进窄缝里的输入位，目录会话的 query）；目录树面板（= 批量模式）、管理隐藏视图、导入 / 刷新与 app 入口在首页窄缝里 | 全部；在线页签是可操作的平台列表（未登录时即页签内容，已登录时 F2 打开） |
+| home | 探索页卡片上那两个（`explore-collect` / `explore-save-to-playlist`）之外的 15 个动作；没人登录时的登录面板与右下角的切换器（都打开登录窗口） | 全部 17 个动作；六个页签各是一面墙（F6 整墙出场 / 入场），探索页签的条目照网格的探索拼贴的排法铺在墙上（`BravaisHomeExplore.tsx`，墙形 `bravaisWallShape.ts`），歌曲卡片悬浮加入速记簿 / 收藏到歌单，本地四行与 Navidrome 分区是缝里的二级切换；每个页签都有当前页过滤（墙上打字进窄缝里的输入位，目录会话的 query）；目录树面板（= 批量模式）、管理隐藏视图、导入 / 刷新与 app 入口在首页窄缝里 | 探索页卡片那两个之外的全部；在线页签是可操作的平台列表（未登录时即页签内容，已登录时 F2 打开） |
 | collection | 全部 23 个，另有信息面板、曲目侧栏、编辑模式三个局部动作 | 全部 23 个；三个局部动作改为外观动作（缝等级、`list`）与改名表单态 | 除 `add-to-playlist` / `create-playlist` 外全部（行上的歌手 / 专辑可打开，Alt+Enter / Alt+Shift+Enter） |
 | artist | 全部 10 个 | 全部 10 个；热门歌曲与专辑混排在一面墙上，信息在缝里 | 全部 |
 | account | 全部 7 个动作：通用确认框（portal 到 body）；登录在共用的登录窗口里 | 不声明：确认回退到 grid 的确认框；首页在线页签窄缝的账户入口打开登录窗口 | 全部 7 个动作：fixed 全屏层里的确认方框；在线页签的平台列表要登录时打开登录窗口 |
@@ -456,7 +464,7 @@ account surface 只在 `pendingSwitch` 非空时渲染内容。它不是一页�
 
 **stage 与 surface 的分工**
 
-- `BravaisStage`（manifest 的 `stage`）拥有画面：墙（虚拟化的磁贴，最多约 400 张）、相机、缝（信息条 / 书脊 / 折叠三级开口，只开在 12×8 块的边界上；设置「信息条方向」为横向、或自动且屏幕竖着时开在块行之间）、翻牌、聚焦卡、键盘焦点、列表 / 目录树面板、表单态，以及外观动作的注册。
+- `BravaisStage`（manifest 的 `stage`）拥有画面：墙（虚拟化的磁贴，最多约 400 张）、相机、缝（信息条 / 书脊 / 折叠三级开口，只开在 12×8 块的边界上；设置「信息条方向」为横向、自动且屏幕竖着、或自动（反向）且屏幕横着时开在块行之间）、翻牌、聚焦卡、键盘焦点、列表 / 目录树面板、表单态，以及外观动作的注册。
 - `BravaisHome` / `BravaisCollection` / `BravaisArtist` 订阅 core 的 binding，把数据投影成**层描述**（`BravaisLayer`：已投影的展示数据 + 身份稳定的回调，不放资源对象），经 `useBravaisLayerRegistration` 推进 suite 内的 `bravaisStageStore`（首页一个位、顶层一个位）；照常注册命令面板；自己只渲染不接指针的锚点（`data-ponder-page-scope="bravais-wall"`）。
 - bravais 不声明 account surface：切换确认回退到 grid 的确认框，登录在共用的登录窗口里。首页在线页签窄缝的账户入口（`BravaisSeamAccountSwitcher`）是一个按钮，点了打开登录窗口（已登录时开在当前平台上）。
 - stage 按导航快照的 `depth` 与上次显示时记下的深度决定换层种类：变深 = push（被点的磁贴成为起点，排序从它向外展开）、变浅 = back（按布局记忆恢复相机、缝的锚点、起点与焦点）、同深度换层 = replace（首页换页签，整墙出场 / 入场）、`origin` 为 search / player 时 0 ↔ ≥1 是整墙 enter / exit。栈里有重复的集合时，「同键不同深度且正是栈顶」也算换层。stage 根节点的 `data-bravais-shift` / `-seq` 记下每次换层。
@@ -496,7 +504,7 @@ account surface 只在 `pendingSwitch` 非空时渲染内容。它不是一页�
 **透光与遮挡播放页**
 
 - 三档：实色（默认；2026-10-08 起，此前默认部分透明，已存的选择不迁移）/ 部分透明（每块 12 个 slot 里固定 k 个是透明的「窗」，k = 1–6，默认 3）/ 全透明（墙上的磁贴只画标题，聚焦卡照常画封面）。窗是 wall 引擎的保留位（`blockReservedSlots`），rank→slot 跳过它们，不可聚焦、不可点。
-- 偏好是 app 层的 `src/stores/useLibraryWallLookStore.ts`（`look`、`windowsPerBlock`，localStorage `library_wall_look` / `library_wall_windows_per_block`）——设置 UI 不能 import suite，所以不放在 suite 里。设置在界面设置「Bravais 墙面」分组（`BravaisSettingsSection`，紧跟「资料库界面」，只在生效 suite 是 bravais 时显示；bravais 独有的设置都放这里）里的 `LibraryWallLookSettings`，命令面板有 `library-wall-look-picker` 与 `library-wall-windows-picker`（窗数只在部分透明时可用），外观动作 `wall-look` / `more-windows` / `fewer-windows` 写同一个 store。**不进外观配置的导入导出**（用户决定，是 `skills/settings-feature-integration` 视觉设置规则的明确例外，store 的 `@note` 写明）。同一 store 的集合叠页边开关 `collectionStackEdges`（`library_wall_stack_edges`）没有这个例外，进导入导出（`libraryWallStackEdges` / 短码 `lwse`）；命令 `library-wall-stack-edges-toggle`，分组锚点命令 `settings-bravais`。信息条的材质与墙后的画面（2026-10-09）同样没有例外、同样进导入导出：`seamClear`（信息条始终透明，`library_wall_seam_clear`，`libraryWallSeamClear` / `lwsc`）、`seamStyle`（实色模式的 8 个预设，`library_wall_seam_style`，`libraryWallSeamStyle` / `lwss`，材质定义在 `utils/libraryWallSeamStyle.ts`）、`backdropLyrics` / `backdropBlur`（`library_wall_backdrop_lyrics` / `_blur`，`lwbl` / `lwbb`）；命令 `library-wall-seam-clear-toggle`、`library-wall-seam-style-picker`（透明开着时不可用）、`library-wall-backdrop-lyrics-toggle`、`library-wall-backdrop-blur-toggle`。信息条方向 `seamDirection`（自动 / 竖向 / 横向，默认自动；`library_wall_seam_direction`，`libraryWallSeamDirection` / `lwsd`，命令 `library-wall-seam-direction-picker`，规则在 `utils/libraryWallSeamDirection.ts`）同样进导入导出。自动只看视口形状：高至少是宽的 1.1 倍时算竖屏、用横向，转屏时缝合上再换方向张开。横向时首页窄缝 / 书脊、集合与歌手页的信息条 / 书脊和首页搜索框从块行之间的横向缝隙裂开（锚点是块行边界的世界 y，墙上下分开，`bravaisAnchor`、`BravaisSeamRow` / `BravaisSeamHomeRow`、`bravaisSeamRow.css`）；列表 / 目录面板、表单与歌手 / 专辑海报仍是竖的，换方向时缝先合上再在另一个方向张开（`useBravaisSeam`）。折叠标签仍在左右侧边。
+- 偏好是 app 层的 `src/stores/useLibraryWallLookStore.ts`（`look`、`windowsPerBlock`，localStorage `library_wall_look` / `library_wall_windows_per_block`）——设置 UI 不能 import suite，所以不放在 suite 里。设置在界面设置「Bravais 墙面」分组（`BravaisSettingsSection`，紧跟「资料库界面」，只在生效 suite 是 bravais 时显示；bravais 独有的设置都放这里）里的 `LibraryWallLookSettings`，命令面板有 `library-wall-look-picker` 与 `library-wall-windows-picker`（窗数只在部分透明时可用），外观动作 `wall-look` / `more-windows` / `fewer-windows` 写同一个 store。**不进外观配置的导入导出**（用户决定，是 `skills/settings-feature-integration` 视觉设置规则的明确例外，store 的 `@note` 写明）。同一 store 的集合叠页边开关 `collectionStackEdges`（`library_wall_stack_edges`）没有这个例外，进导入导出（`libraryWallStackEdges` / 短码 `lwse`）；命令 `library-wall-stack-edges-toggle`，分组锚点命令 `settings-bravais`。信息条的材质与墙后的画面（2026-10-09）同样没有例外、同样进导入导出：`seamClear`（信息条始终透明，`library_wall_seam_clear`，`libraryWallSeamClear` / `lwsc`）、`seamStyle`（实色模式的 8 个预设，`library_wall_seam_style`，`libraryWallSeamStyle` / `lwss`，材质定义在 `utils/libraryWallSeamStyle.ts`）、`backdropLyrics` / `backdropBlur`（`library_wall_backdrop_lyrics` / `_blur`，`lwbl` / `lwbb`）；命令 `library-wall-seam-clear-toggle`、`library-wall-seam-style-picker`（透明开着时不可用）、`library-wall-backdrop-lyrics-toggle`、`library-wall-backdrop-blur-toggle`。信息条方向 `seamDirection`（自动 / 自动（反向）/ 竖向 / 横向，默认自动；`library_wall_seam_direction`，`libraryWallSeamDirection` / `lwsd`，命令 `library-wall-seam-direction-picker`，规则在 `utils/libraryWallSeamDirection.ts`）同样进导入导出。自动只看视口形状：高至少是宽的 1.1 倍时算竖屏、用横向；自动（反向）同一个判断、结果反过来（竖屏用竖向，横屏用横向）；转屏时缝合上再换方向张开。横向时首页窄缝 / 书脊、集合与歌手页的信息条 / 书脊和首页搜索框从块行之间的横向缝隙裂开（锚点是块行边界的世界 y，墙上下分开，`bravaisAnchor`、`BravaisSeamRow` / `BravaisSeamHomeRow`、`bravaisSeamRow.css`）；列表 / 目录面板、表单与歌手 / 专辑海报仍是竖的，换方向时缝先合上再在另一个方向张开（`useBravaisSeam`）。折叠标签仍在左右侧边。
 - 叠色与熄灯（`useLatticeSettingsStore`，与 Lattice 共用）也作用到缝与集合的叠页边（设计稿 §7.5「缝（信息条）也受叠色与熄灯影响」、§7.7），样式在 `bravaisAppearance.css` / `bravaisTileKinds.css`，共享的 `wall.css` 不动。
 - 两个透明档下，墙面由按块的实色底板铺（每个已挂载的 12×8 块一张内联 SVG，只在窗位挖洞，随相机平移；聚焦卡让位时只逐帧重画那一块），详见设计稿 §11。
 - 实色档、且信息条不是「始终透明」时 stage `reportPlayerOcclusion(true)`，首页停稳后 visualizer 卸载（与 Lattice 一致）；其余情况（透光档，或透明的缝）报 `false`，visualizer 照常在墙下渲染。墙后画面的歌词 / 模糊经 `reportPlayerBackdrop` 报给宿主（只在透着时为真）。
@@ -558,12 +566,12 @@ entry 用同一个 `import.meta.env.DEV && import.meta.env.VITE_LIBRARY_TUI === 
 - 自带输入框的筛选（bravais 的当前页过滤）：契约 `CommandFilterAnchor.ownInput`（`src/stores/useAppViewStore.ts`）；分发 `src/components/command-palette/useCommandPalette.ts`；bravais `suites/bravais/useBravaisSeamFilter.ts`、`BravaisSeamFilterField.tsx`、`useBravaisCollectionFilter.ts`；按键规则 `bravaisKeyboardModel.resolveBravaisTypingKey`；探针替身 `dev/probes/paletteTypingStandIn.ts`
 - 与 Lattice 的翻牌交接：会话 `src/stores/useWallHandoffStore.ts`、director 与宿主的摆法 `src/components/app/presentation/wallHandoffDirector.ts` / `wallHandoffPresentation.ts`、时间表与对齐 `src/components/wall/wallHandoff.ts`、共用的工具按钮 `src/components/wall/WallToolsDock.tsx`、bravais 一半 `suites/bravais/useBravaisWallHandoff.ts`、Lattice 一半 `components/app/lattice/useLatticeWallHandoff.ts`；单测 `test/unit/stores/wallHandoffStore.test.ts`、`test/unit/wall/wallHandoff.test.ts`，e2e `test/ui/wallHandoff.spec.ts`
 - 外观动作：契约 `src/library/core/suite/suiteChrome.contract.ts`；规则 `core/suite/suiteChrome.ts`；store `core/suite/useLibrarySuiteChromeStore.ts`；绑定 `core/suite/useLibrarySuiteChromeRegistration.ts`；命令 `src/components/command-palette/commands/suiteChromeCommands.ts`、`commandFactories.createSuiteChromeCommand`、`commandRegistry.setSuiteChromeCommands`；装入 `src/library/app/installLibrarySuiteChromeCommands.ts`（bootstrap 调用）；单测 `test/unit/command-palette/suiteChromeCommands.test.ts`、`test/unit/library/core/useLibrarySuiteChromeRegistration.test.ts`、`suiteChrome.test.ts`
-- suite 选项与透光偏好：`src/library/app/librarySuiteChoice.ts`、`bravaisLibraryActive.ts`、`switchLibrarySuite.ts`；设置 `src/components/modal/settings/LibrarySuiteSection.tsx`、`BravaisSettingsSection.tsx`（Bravais 分组）、`LibraryWallLookSettings.tsx`；store `src/library/core/suite/useLibrarySuiteStore.ts`、`src/stores/useLibraryWallLookStore.ts`（取值规则 `src/utils/libraryWallLook.ts`）；命令 `settingsCommands.ts`（`settings-library-suite` / `library-suite-picker`）、`libraryWallLookCommands.ts`
+- suite 选项与透光偏好：`src/library/app/librarySuiteChoice.ts`、`bravaisLibraryActive.ts`、`switchLibrarySuite.ts`；设置在「主页与歌单」页 `src/components/modal/settings/pages/HomePage.tsx`（`librarySuite` 组）和 `pages/BravaisWallGroup.tsx`（Bravais 墙面一组）；store `src/library/core/suite/useLibrarySuiteStore.ts`、`src/stores/useLibraryWallLookStore.ts`（取值规则 `src/utils/libraryWallLook.ts`）；命令 `settingsCommands.ts`（`settings-library-suite` / `library-suite-picker`）、`libraryWallLookCommands.ts`
 - bravais 首页的探索页签：`suites/bravais/BravaisHomeExplore.tsx`（数据经 `src/components/app/lattice/useExploreWall.ts`，与 Lattice 的探索墙同一份）、墙形 `suites/bravais/bravaisWallShape.ts`；单测 `test/unit/library/bravais/bravaisWallShape.test.ts`
 - 定位正在播放：定位器 `src/components/app/playing-song-locator/`（`playingSongLocator.ts` 的 `locatePlayingSongOnPage`、规则 `resolveLocateStep.ts`、页键 `useNavigationPageKey.ts`）；bravais `suites/bravais/useBravaisLocate.ts`；单测 `test/unit/playing-song-locator/resolveLocateStep.test.ts`
-- 共享 wall 引擎：`src/components/wall/`（几何、相机、标题、海报样式 `wall.css`）；边界测试 `test/unit/wall/wallBoundaries.test.ts`
+- 共享 wall 引擎：`src/components/wall/`（几何、相机、标题、海报样式 `wall.css`）；边界由 Dedicatus 查（`dev/dedicatus/importPins.mjs`）
 - 页面教程解析与回归：`src/services/ponder/pagePonderTarget.ts`、`test/component/pagePonder.spec.ts`
-- 分层规则：`skills/codebase-navigation/SKILL.md` 的 Boundaries 段、`test/unit/library/layerBoundaries.test.ts`
+- 分层规则：D201–D211（`dev/dedicatus/rules.mjs`、`dev/dedicatus/importPins.mjs`），suite 入口的 lazy 是 D309；检查之外的判断见 `skills/codebase-navigation/SKILL.md` 的 Boundaries 段
 
 ## 验收入口
 
@@ -571,8 +579,8 @@ P5 的六项结构与行为条件可由以下入口复查。行为用例同时�
 
 | 条件 | 验证入口 |
 | --- | --- |
-| 第二 UI 独立于 grid / hex / morph 完成浏览与支持的动作 | `test/unit/library/layerBoundaries.test.ts`；`libraryBehavior` / `homeBehavior` / `artistBehavior` 组件用例 |
-| 业务契约、纯规则、controller 无展示依赖，环境依赖明确 | 分层测试与本页「环境与依赖注入」；React 订阅在 bindings |
+| 第二 UI 独立于 grid / hex / morph 完成浏览与支持的动作 | Dedicatus D201–D211；`libraryBehavior` / `homeBehavior` / `artistBehavior` 组件用例 |
+| 业务契约、纯规则、controller 无展示依赖，环境依赖明确 | 分层检查（D201–D211）与本页「环境与依赖注入」；React 订阅在 bindings |
 | 按钮、命令与 suite 能力 / 范围一致 | `collectionMutationCapabilities`、`collectionSurface`、`directorySurface`、`artistSurface` 单测与参数化行为用例 |
 | 切 suite 保持会话与队列，布局隔离 | 三组行为探针；真实应用 `libraryRendererSwitch.spec.ts` 的播放引用身份回归；`registry.test.ts` 的布局清理 |
 | Grid 视觉、500 / 5000 首性能与有界资源寿命 | `app.screenshot.spec.ts`；`gridEntrancePerf.spec.ts`；`npm run test:render`；资源 registry 与 suite resolver 单测 |
@@ -582,7 +590,7 @@ P5 的六项结构与行为条件可由以下入口复查。行为用例同时�
 
 | 条件 | 验证入口 |
 | --- | --- |
-| suite 不直接调扫码 / 登出接口、不读账户与网易后端 store | `src/library/suites/` 下 rg 无 Omni 扫码 / 登出调用与这两个 store 的引用；`layerBoundaries.test.ts` 钉住 suite 不用 core 的 service、账户服务只经端口 |
+| suite 不直接调扫码 / 登出接口、不读账户与网易后端 store | `src/library/suites/` 下 rg 无 Omni 扫码 / 登出调用与这两个 store 的引用；D206、D211 查 suite 不用 core 的 service、账户服务只经端口 |
 | 切换确认由 controller 持有，确认后的清理是宿主端口 | `providerAccountController.test.ts`；`libraryAccountPort.test.ts`；`accountBehavior` 的切换用例 |
 | 各套 suite 经登录窗口完成扫码登录（含 QQ 两步）、切换（含确认）、登出 | `accountBehavior.spec.ts` 的参数化用例 |
 | 登录进行中切 suite，会话与待确认切换保持 | `accountBehavior` 的 `[switch]` 用例 |
@@ -597,7 +605,7 @@ bravais 的验收入口：
 | home / collection / artist 三个 surface、动作集与 grid 相同（15 / 23 / 10），account 回退到 grid，外观动作文案齐全 | `suites/bravais/entry.ts`；`registry.test.ts`；`commandRegistryContract.test.ts` 与 `suiteChromeCommands.test.ts` |
 | 参数化行为用例与切换 suite | 四组 `*Behavior.spec.ts` 的 [bravais] 与 `[switch]`；`libraryRendererSwitch.spec.ts` |
 | 每一种返回只翻一次（应用内返回、浏览器后退、折叠往返、跳层） | `libraryNavigation.spec.ts` 的 bravais 用例（`data-bravais-shift` 序列）；`bravaisPanelFold.spec.ts` |
-| 选 grid 时不加载 bravais 的 chunk | entry 只静态 import react（`suiteEntries.test.ts`）；生产构建产物检查 |
+| 选 grid 时不加载 bravais 的 chunk | entry 只静态 import react（D309）；生产构建产物检查 |
 | 实色档卸载 visualizer，grid / TUI / Lattice 不变 | `bravaisVisualizerMount.spec.ts`；`playerVisualizerMount.test.ts`；`lattice*` 组件用例 |
 | 设置弹窗盖着首页时资料库原地留着（grid 与 bravais：同一节点、不重新请求、不重新入场，实色墙下 visualizer 不重挂） | `settingsKeepsLibrary.spec.ts`；`homeSurfacePresentation.test.ts`；`playerVisualizerMount.test.ts` |
 | 拖动 / 翻牌 / 聚焦让位的渲染开销有界 | `bravaisPerf.spec.ts`；`npm run test:render` |

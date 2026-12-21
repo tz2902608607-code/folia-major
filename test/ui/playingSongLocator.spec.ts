@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { installBaseState, localImportFixture, mockNavidromeApi, mockNeteaseApi, NAVIDROME_SERVER, openApp } from './helpers/appFixtures';
+import { installBaseState, localImportFixture, mockNavidromeApi, mockKugouApi, NAVIDROME_SERVER, openApp } from './helpers/appFixtures';
 
 // test/ui/playingSongLocator.spec.ts
 // “定位正在播放的歌”横跨歌单页、导航和播放页面板，单个组件的测试看不到它们接没接上：
@@ -40,8 +40,8 @@ const isAsked = (page: Page) => page.evaluate(async () => {
     return usePlayingSongLocatorStore.getState().request !== null;
 });
 const importFixtureFolder = async (page: Page, navidromeEnabled = false) => {
-    await installBaseState(page, { neteaseMode: 'guest', navidromeEnabled, localImportFixture });
-    await mockNeteaseApi(page, 'guest');
+    await installBaseState(page, { kugouMode: 'guest', navidromeEnabled, localImportFixture });
+    await mockKugouApi(page);
     if (navidromeEnabled) await mockNavidromeApi(page);
     await openApp(page);
     await page.getByRole('button', { name: 'Folder' }).last().click();
@@ -96,6 +96,8 @@ test('"playing from" on the panel leads from the player back to the collection a
     await watchStatus(page);
 
     await page.getByTestId('panel-toggle').locator('button').last().click();
+    // 面板默认开在控制页，封面在封面页。
+    await page.locator('[data-ponder-panel-tab-button="cover"]').click();
     const cover = page.locator('[data-ponder-panel-artwork]');
     await expect(cover).toBeVisible();
     // The pointer over the cover shows what stands on it; where there is no hover, a tap on the cover does.
@@ -121,6 +123,8 @@ test('a queue started with "play all" on a collection page is of that collection
     await page.getByRole('button', { name: 'Play All' }).click();
     await expect.poll(() => view(page)).toBe('player');
     await page.getByTestId('panel-toggle').locator('button').last().click();
+    // 面板默认开在控制页，封面在封面页。
+    await page.locator('[data-ponder-panel-tab-button="cover"]').click();
     const cover = page.locator('[data-ponder-panel-artwork]');
     await expect(cover).toBeVisible();
     await cover.click();
@@ -184,6 +188,8 @@ const goToNavidromeAlbum = async (page: Page, album: string, refused: Set<string
     await watchStatus(page);
 
     await page.getByTestId('panel-toggle').locator('button').last().click();
+    // 面板默认开在控制页，封面在封面页。
+    await page.locator('[data-ponder-panel-tab-button="cover"]').click();
     const cover = page.locator('[data-ponder-panel-artwork]');
     await expect(cover).toBeVisible();
     await cover.click();

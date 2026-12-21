@@ -4,7 +4,7 @@ import { buildDisplayWordsFromLayoutUnits, buildPostLyricLayoutUnits, type Lyric
 import { getWordSegmentationKey } from '../../../utils/lyrics/wordSegmentation';
 import { type VisualizerPreheatWindow } from '../runtime';
 import { resolveWordColor } from '../wordColoring';
-import { rememberBounded } from '../textMeasureCache';
+import { rememberBounded } from '../../../utils/textMeasureCache';
 
 // src/components/visualizer/partita/partitaLayout.ts
 // 云阶的分栏布局：把当前行切成 chunk 排进若干列，算出每个词的偏移 / 旋转 / 缩放，并按 key 缓存。
@@ -57,7 +57,8 @@ export const EMPTY_PARTITA_LAYOUT: PartitaSequentialLayout = {
 };
 
 const PARTITA_LAYOUT_CACHE_LIMIT = 48;
-export const PARTITA_WORD_LAYOUT_STYLE: React.CSSProperties = { marginRight: '0.8rem' };
+// Inline-end so the gap trails each word in an RTL chunk too.
+export const PARTITA_WORD_LAYOUT_STYLE: React.CSSProperties = { marginInlineEnd: '0.8rem' };
 export const PARTITA_PREHEAT_WINDOW: VisualizerPreheatWindow = {
     minLead: 0.18,
     maxLead: 1.2,
@@ -88,7 +89,40 @@ export const resolvePartitaTuning = (tuning?: PartitaTuning): PartitaTuning => {
         useSemanticLayout: tuning?.useSemanticLayout ?? DEFAULT_PARTITA_TUNING.useSemanticLayout,
         staggerMin: Math.min(rawMin, rawMax),
         staggerMax: Math.max(rawMin, rawMax),
+        avoidOverlap: tuning?.avoidOverlap ?? DEFAULT_PARTITA_TUNING.avoidOverlap,
+        handwriting: tuning?.handwriting === true,
     };
+};
+
+/** Each display word's own small random offset, turn and drift inside its chunk (the chunk's position is on its container). */
+export const buildPartitaWordConfigs = (
+    displayWords: WordType[],
+    rowConfig: WordLayoutConfig,
+    intensity: Theme['animationIntensity'],
+): WordLayoutConfig[] => {
+    const isCalm = intensity === 'calm';
+    const isChaotic = intensity === 'chaotic';
+    const baseSpread = isChaotic ? 15 : isCalm ? 0 : 6;
+    const baseRotate = isChaotic ? 8 : isCalm ? 0 : 3;
+
+    return displayWords.map((_, idx) => {
+        const wordSeed = displayWords[0].startTime + idx * 7.13;
+        const random = (offset: number) => {
+            const x = Math.sin(wordSeed + offset) * 10000;
+            return x - Math.floor(x);
+        };
+
+        return {
+            id: `${rowConfig.id}-w${idx}`,
+            x: (random(1) - 0.5) * baseSpread * 2,
+            y: (random(2) - 0.5) * baseSpread * 2,
+            rotate: (random(3) - 0.5) * baseRotate * 2,
+            scale: rowConfig.scale,
+            marginBottom: '0',
+            alignSelf: 'auto',
+            passedRotate: (random(8) - 0.5) * 20,
+        };
+    });
 };
 
 export const getActiveColor = (wordText: string, theme: Theme) => {
@@ -163,8 +197,9 @@ const buildSequentialColumns = (line: Line, theme: Theme, windowHeight: number, 
         const displayWords = buildDisplayWordsFromLayoutUnits(chunkUnits);
         if (chunkWords.length === 0) return;
 
-        const mergedTextForConfig = chunkWords.map(w => w.text.trim()).join('');
-        const graphemeCount = splitGraphemes(mergedTextForConfig.replace(/\s+/g, '')).length;
+        const graphemeCount = isChaotic
+            ? splitGraphemes(chunkWords.map(w => w.text.trim()).join('').replace(/\s+/g, '')).length
+            : 0;
         const rowBias = rowIndex - (actualRowCount - 1) / 2;
 
         const isStaggeredLeft = rowIndex % 2 === 0;
@@ -241,20 +276,33 @@ export const buildPartitaLayoutCacheKey = (
     ].join('|');
 };
 
-export const getOrBuildPartitaLayout = (
-    cache: Map<string, PartitaSequentialLayout>,
-    line: Line,
-    theme: Theme,
-    windowHeight: number,
-    tuning: PartitaTuning
-): PartitaSequentialLayout => {
-    const cacheKey = buildPartitaLayoutCacheKey(line, theme, windowHeight, tuning);
-    const cached = cache.get(cacheKey);
-    if (cached) {
-        // Layout cache matters here because rebuilding columns on every frame would be pointless and expensive.
-        return cached;
-    }
+export class PartitaLayoutCache {
+    private readonly layouts = new Map<string, PartitaSequentialLayout>();
+    private lastRequest?: {
+        line: Line;
+        theme: Theme;
+        windowHeight: number;
+        tuning: PartitaTuning;
+        layout: PartitaSequentialLayout;
+    };
 
-    const layout = buildSequentialColumns(line, theme, windowHeight, tuning);
-    return rememberBounded(cache, cacheKey, layout, PARTITA_LAYOUT_CACHE_LIMIT);
-};
+    getOrBuild(line: Line, theme: Theme, windowHeight: number, tuning: PartitaTuning): PartitaSequentialLayout {
+        const last = this.lastRequest;
+        // The renderer's inputs are replaced when they change. During the preheat window,
+        // time updates keep asking for the same layout, so even rebuilding its key is redundant.
+        if (last?.line === line && last.theme === theme && last.windowHeight === windowHeight && last.tuning === tuning) {
+            return last.layout;
+        }
+
+        const cacheKey = buildPartitaLayoutCacheKey(line, theme, windowHeight, tuning);
+        // Layout cache matters here because rebuilding columns on every frame would be pointless and expensive.
+        const layout = this.layouts.get(cacheKey) ?? rememberBounded(
+            this.layouts,
+            cacheKey,
+            buildSequentialColumns(line, theme, windowHeight, tuning),
+            PARTITA_LAYOUT_CACHE_LIMIT,
+        );
+        this.lastRequest = { line, theme, windowHeight, tuning, layout };
+        return layout;
+    }
+}

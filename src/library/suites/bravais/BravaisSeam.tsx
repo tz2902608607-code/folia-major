@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, type RefObject } from 'react';
-import { motion, type MotionValue } from 'framer-motion';
+import { motion, useTransform, type MotionStyle, type MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import type { BravaisLayer } from './bravaisLayer';
 import type { BravaisHomeShortcut } from './bravaisHomeModels';
@@ -25,6 +25,8 @@ import type { LibraryNavigationContext } from '../../core/suite/suite.contract';
 
 type BravaisSeamProps = {
     seamRef: RefObject<HTMLDivElement | null>;
+    /** 缝外面的轨道：缝的平移写在它上面（useBravaisFrame）。 */
+    trackRef: RefObject<HTMLDivElement | null>;
     contentRef: RefObject<HTMLDivElement | null>;
     tabRef: RefObject<HTMLButtonElement | null>;
     variant: BravaisSeamContentVariant;
@@ -53,6 +55,7 @@ type BravaisSeamProps = {
 
 const BravaisSeam: React.FC<BravaisSeamProps> = ({
     seamRef,
+    trackRef,
     contentRef,
     tabRef,
     variant,
@@ -79,29 +82,34 @@ const BravaisSeam: React.FC<BravaisSeamProps> = ({
     const currentLayerKeyRef = useRef<string | null>(null);
     currentLayerKeyRef.current = currentLayer?.key ?? null;
     const currentLayerKey = useCallback(() => currentLayerKeyRef.current, []);
+    // 安全区同时写成 CSS 变量，给只想借一部分安全区的排版用（首页宽信息条，bravaisHomeWide.css）。
+    const bottomVar = useTransform(bottomPx, value => `${value}px`);
     return (
         <>
-            <div
-                ref={seamRef}
-                className="bravais-seam"
-                data-bravais-seam={variant}
-                data-bravais-seam-axis={row ? 'y' : 'x'}
-                data-bravais-seam-level={level}
-                aria-label={t('libraryBravais.seamLabel')}
-                role="region"
-            >
-                <div ref={contentRef} className="bravais-seam-content" style={row ? { height: width, marginTop: -width / 2 } : { width, marginLeft: -width / 2 }}>
-                    <motion.div
-                        className="bravais-seam-body"
-                        style={{ paddingBottom: bottomPx }}
-                        inert={hideLeaving}
-                        aria-hidden={hideLeaving || undefined}
-                        data-bravais-seam-leaving={hideLeaving || undefined}
-                    >
-                        <BravaisSeamNavigation.Provider value={navigation}>
-                            <BravaisSeamContent variant={variant} row={row} layer={layer} depth={navigation.depth} actions={{ setLevel, openList, panel, openShortcut, currentLayerKey }} />
-                        </BravaisSeamNavigation.Provider>
-                    </motion.div>
+            {/* 轨道：缝的平移在它身上、它自己成合成层；倾斜落定后缝的旋转画进这一层，字不会被当成图片转糊（seamTransforms）。 */}
+            <div ref={trackRef} className="bravais-seam-track">
+                <div
+                    ref={seamRef}
+                    className="bravais-seam"
+                    data-bravais-seam={variant}
+                    data-bravais-seam-axis={row ? 'y' : 'x'}
+                    data-bravais-seam-level={level}
+                    aria-label={t('libraryBravais.seamLabel')}
+                    role="region"
+                >
+                    <div ref={contentRef} className="bravais-seam-content" style={row ? { height: width, marginTop: -width / 2 } : { width, marginLeft: -width / 2 }}>
+                        <motion.div
+                            className="bravais-seam-body"
+                            style={{ paddingBottom: bottomPx, '--bravais-seam-bottom': bottomVar } as unknown as MotionStyle}
+                            inert={hideLeaving}
+                            aria-hidden={hideLeaving || undefined}
+                            data-bravais-seam-leaving={hideLeaving || undefined}
+                        >
+                            <BravaisSeamNavigation.Provider value={navigation}>
+                                <BravaisSeamContent variant={variant} row={row} layer={layer} depth={navigation.depth} actions={{ setLevel, openList, panel, openShortcut, currentLayerKey }} />
+                            </BravaisSeamNavigation.Provider>
+                        </motion.div>
+                    </div>
                 </div>
             </div>
             <button

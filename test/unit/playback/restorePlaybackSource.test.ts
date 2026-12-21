@@ -16,7 +16,7 @@ vi.mock('@/services/onlinePlayback', () => ({
     applyOnlineAudioSourceMetadata: (song: unknown) => song,
 }));
 vi.mock('@/services/onlineMusic/omni', () => ({
-    omni: { canPlaySong: canPlaySongMock, getLyrics: getLyricsMock, getProviderLabel: (id: string) => id },
+    omni: { canPlaySong: canPlaySongMock, canPlayExternally: () => false, getLyrics: getLyricsMock, getProviderLabel: (id: string) => id },
 }));
 vi.mock('@/stores/usePlaybackStore', () => ({
     usePlaybackStore: { getState: () => playbackState },
@@ -25,13 +25,15 @@ vi.mock('@/stores/usePlaybackStore', () => ({
     setCachedCoverUrl: vi.fn(),
     setActiveLocalLyricsSource: vi.fn(),
 }));
-// Resolves the updater form against a one-slot toast, so assertions see the message that ends up shown.
+// Resolves the channel's updater against a one-slot toast (the playback-load card), so assertions see the
+// message that ends up shown.
 vi.mock('@/stores/useStatusMessageStore', () => ({
-    setStatusMessage: (next: unknown) => {
-        toastState.current = typeof next === 'function' ? (next as (prev: unknown) => unknown)(toastState.current) : next;
-        setStatusMsgMock(toastState.current);
+    updateStatusChannel: (_channel: string, update: (shown: unknown) => unknown) => {
+        const next = update(toastState.current);
+        if (next === toastState.current) return;
+        toastState.current = next;
+        setStatusMsgMock(next);
     },
-    useStatusMessageStore: { getState: () => ({ message: toastState.current }) },
 }));
 vi.mock('@/stores/useOnlineProviderAccountStore', () => ({
     useOnlineProviderAccountStore: { getState: () => ({ accounts: {} }) },
@@ -51,7 +53,7 @@ vi.mock('@/services/coverCache', () => ({
     getCachedCoverUrl: vi.fn(async () => null),
     loadCachedOrFetchCover: vi.fn(async () => null),
 }));
-vi.mock('@/services/db', () => ({ getLocalSongs: vi.fn(async () => []) }));
+vi.mock('@/services/db', () => ({ getLocalSongs: vi.fn(async () => []), saveToCache: vi.fn(async () => undefined) }));
 vi.mock('@/services/localMusicService', () => ({
     ensureLocalSongCoverAsset: vi.fn(),
     getAudioFromLocalSong: vi.fn(),
@@ -65,6 +67,13 @@ vi.mock('@/services/playbackAdapters', () => ({
     applyLocalLibraryEntityDisplay: vi.fn(),
     buildUnifiedLocalSong: vi.fn(),
 }));
+// The album covers lent to local songs without one (#1507): none here, and no custom covers to read.
+vi.mock('@/library/core/collection/cover/localAlbumCovers.service', () => ({
+    withLocalAlbumCovers: (catalog: unknown) => catalog,
+}));
+vi.mock('@/library/core/collection/cover/localCollectionCovers.service', () => ({
+    localCollectionCovers: { hydrate: async () => undefined },
+}));
 vi.mock('@/utils/appNavidromeLyrics', () => ({
     hydrateNavidromeLyricPayload: vi.fn(),
     resolvePreferredNavidromeLyrics: vi.fn(),
@@ -72,11 +81,13 @@ vi.mock('@/utils/appNavidromeLyrics', () => ({
 vi.mock('@/utils/lyrics/localSongLyrics', () => ({ resolveLocalSongLyrics: vi.fn() }));
 
 import { restorePlaybackSourceForSong } from '@/components/app/playback/restore/restorePlaybackSource';
-import { askForSong, startRestore } from '@/components/app/playback/currentSong';
+import { askForSong, dropPlaysOfProvider, startRestore } from '@/components/app/playback/currentSong';
 import { onlineFailureOf } from '@/services/onlineMusic/failure/onlineFailureCase';
 import type { OnlineFailureCaseId, OnlineFailureDetail } from '@/types/onlineMusic';
 import { installPlaybackFailedListener } from '@/services/hostExtensionHooks';
 import { getLocalSongs } from '@/services/db';
+import { getSongCacheWithLegacyMigration } from '@/services/onlineMusic/resourceCache';
+import { resetCachedPlaybackLyricsRefreshes } from '@/services/onlineMusic/cachedPlaybackLyrics';
 import { ensureLocalSongCoverAsset, getAudioFromLocalSong } from '@/services/localMusicService';
 import { getLocalLibraryCatalogSnapshot } from '@/services/localLibraryEntityRepository';
 import { getNavidromeConfig } from '@/services/navidromeService';
@@ -232,6 +243,24 @@ describe('restorePlaybackSourceForSong (online)', () => {
         expect(getLyricsMock).toHaveBeenCalledTimes(1);
     });
 
+    // The cached lyrics are read the way every playback path reads them (cachedPlaybackLyrics): an entry saved
+    // before chorus origins (#1333) is fetched again, and the restored song shows what came.
+    it('fetches cached lyrics saved before chorus origins again and shows the new ones', async () => {
+        resetCachedPlaybackLyricsRefreshes();
+        vi.spyOn(console, 'info').mockImplementation(() => undefined);
+        const chorus = { startTime: 4, endTime: 8, fullText: 'chorus', words: [{ text: 'chorus', startTime: 4, endTime: 8 }], isChorus: true, chorusEffect: 'bars' as const };
+        const saved = { lines: [chorus], isWordByWord: false };
+        const fetched = { lines: [{ ...chorus, chorusOrigin: 'source' as const }], isWordByWord: false };
+        loadAudioSourceMock.mockResolvedValue({ kind: 'ok', audioSrc: 'https://cdn.example/song.mp3' });
+        vi.mocked(getSongCacheWithLegacyMigration).mockResolvedValueOnce(saved as never);
+        getLyricsMock.mockResolvedValueOnce({ lyrics: fetched, isPureMusic: false } as never);
+
+        const { result, setLyrics } = restore();
+        await expect(result).resolves.toBe('restored');
+        expect(getLyricsMock).toHaveBeenCalledTimes(1);
+        expect(setLyrics).toHaveBeenCalledWith(expect.objectContaining({ lines: [expect.objectContaining({ chorusOrigin: 'source' })] }));
+    });
+
     it('keeps a restored source when only the lyric fetch fails', async () => {
         loadAudioSourceMock.mockResolvedValue({ kind: 'ok', audioSrc: 'https://cdn.example/song.mp3' });
         getLyricsMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
@@ -256,7 +285,7 @@ describe('restorePlaybackSourceForSong (online)', () => {
     });
 
     it('does not replace a persistent toast with its plain failure line', async () => {
-        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true };
+        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true, channel: 'playback-load' };
         toastState.current = newerToast;
         loadAudioSourceMock.mockResolvedValue(unavailable('unreachable'));
 
@@ -337,7 +366,7 @@ describe('restorePlaybackSourceForSong reporting failures', () => {
 
     // 恢复期间用户点了另一首、那首失败弹出常驻提示（store 的 currentSong 仍是恢复中的这首）：恢复失败被挡住、看不到，也就不报。
     it('does not report a failure a newer persistent toast keeps off screen', async () => {
-        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true };
+        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true, channel: 'playback-load' };
         toastState.current = newerToast;
         loadAudioSourceMock.mockResolvedValue(unavailable('region-restricted'));
 
@@ -387,7 +416,7 @@ describe('restorePlaybackSourceForSong (local)', () => {
         listener.mockImplementationOnce(() => { shownWhenReported = toastState.current; });
 
         await expect(restoreLocal()).resolves.toBe('failed');
-        expect(shownWhenReported).toEqual({ type: 'info', text: 'status.localSongNotInLibrary' });
+        expect(shownWhenReported).toEqual({ type: 'info', text: 'status.localSongNotInLibrary', channel: 'playback-load' });
         expect(listener).toHaveBeenCalledOnce();
         expect(listener).toHaveBeenCalledWith({ song: localSong, reason: null, phase: 'restore', willAutoSkip: false });
     });
@@ -397,7 +426,7 @@ describe('restorePlaybackSourceForSong (local)', () => {
         vi.mocked(getAudioFromLocalSong).mockResolvedValueOnce(null);
 
         await expect(restoreLocal()).resolves.toBe('failed');
-        expect(toastState.current).toEqual({ type: 'info', text: 'status.localFileReauthorize' });
+        expect(toastState.current).toEqual({ type: 'info', text: 'status.localFileReauthorize', channel: 'playback-load' });
         expect(listener).toHaveBeenCalledOnce();
     });
 
@@ -452,7 +481,7 @@ describe('restorePlaybackSourceForSong (local)', () => {
     });
 
     it('does not replace a persistent toast with its local failure line, nor report it', async () => {
-        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true };
+        const newerToast = { type: 'error', text: 'status.songNetworkFailed', persistent: true, channel: 'playback-load' };
         toastState.current = newerToast;
 
         await expect(restoreLocal()).resolves.toBe('failed');
@@ -463,24 +492,26 @@ describe('restorePlaybackSourceForSong (local)', () => {
 
 // 调用方给了开始恢复时的整表写入计数（queueWritesAtStart）、恢复期间模组整表替换过队列：三处写回都按 store 此刻的队列，
 // 只换掉同一首、不前插；没给时照旧按传进来的队列。
+/** A restore of `restored` with the queue writers of the caller, given `queue` (the song alone by default). */
+const restoreOf = (restored: SongResult, queueWritesAtStart?: number, queue: SongResult[] = [restored]) => {
+    const setPlayQueue = vi.fn();
+    const persistLastPlaybackCache = vi.fn(async () => undefined);
+    const result = restorePlaybackSourceForSong(restored, {
+        audioQuality: 'high',
+        blobUrlRef: { current: null },
+        currentOnlineAudioUrlFetchedAtRef: { current: null },
+        setLyrics: vi.fn(),
+        setPlayQueue,
+        persistLastPlaybackCache,
+        queue,
+        stillWanted: startRestore(),
+        ...(queueWritesAtStart === undefined ? {} : { queueWritesAtStart }),
+    });
+    return { result, setPlayQueue, persistLastPlaybackCache };
+};
+
 describe('restorePlaybackSourceForSong after a whole-queue write', () => {
     const other = { ...song, id: 'other', sourceRef: { kind: 'online', providerId: 'bodian', mediaId: 'other' } } as SongResult;
-    const restoreOf = (restored: SongResult, queueWritesAtStart?: number) => {
-        const setPlayQueue = vi.fn();
-        const persistLastPlaybackCache = vi.fn(async () => undefined);
-        const result = restorePlaybackSourceForSong(restored, {
-            audioQuality: 'high',
-            blobUrlRef: { current: null },
-            currentOnlineAudioUrlFetchedAtRef: { current: null },
-            setLyrics: vi.fn(),
-            setPlayQueue,
-            persistLastPlaybackCache,
-            queue: [restored],
-            stillWanted: startRestore(),
-            ...(queueWritesAtStart === undefined ? {} : { queueWritesAtStart }),
-        });
-        return { result, setPlayQueue, persistLastPlaybackCache };
-    };
     /** Makes `restored` the song asked for, and counts a whole-queue write that left `live` in the store. */
     const afterAWrite = (restored: SongResult, live: SongResult[]) => {
         playbackState.currentSong = restored;
@@ -631,5 +662,68 @@ describe('restorePlaybackSourceForSong after a whole-queue write', () => {
 
             expect(saved(persistLastPlaybackCache)).toEqual([rebuilt]);
         });
+    });
+});
+
+// 恢复期间退出了另一个平台（library/app/createLibraryAccountPort：作废它的播放、把它的歌移出 store 的队列）：恢复落地时写回、
+// 存下的队列不再带那个平台的歌，否则下次启动又把它们带回来。
+describe('restorePlaybackSourceForSong while another platform is signed out of', () => {
+    const qqSong = { ...song, id: 'q1', sourceRef: { kind: 'online', providerId: 'qq', mediaId: 'q1' } } as SongResult;
+    const gained = { ...song, replayGain: { trackGain: -3 } } as SongResult;
+    const localSong = { ...song, id: 'local-1', sourceRef: undefined, isLocal: true, localRef: { songId: 'local-1' } } as unknown as SongResult;
+    const localRecord = { id: 'local-1', title: 'Song', fileName: 'song.mp3', duration: 1000 } as unknown as LocalSong;
+    /** What the sign-out of qq does while the restore waits. */
+    const signOutOfQq = (remaining: SongResult[]) => {
+        dropPlaysOfProvider('qq');
+        playbackState.playQueue = remaining;
+    };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        loadAudioSourceMock.mockReset();
+        canPlaySongMock.mockReturnValue(true);
+        toastState.current = null;
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => {
+        playbackState.playQueue = [];
+        vi.restoreAllMocks();
+    });
+
+    it('an online song: writes and saves the queue without that platform\'s songs', async () => {
+        playbackState.currentSong = gained;
+        playbackState.playQueue = [gained, qqSong];
+        askForSong(gained);
+        loadAudioSourceMock.mockImplementationOnce(async () => {
+            signOutOfQq([gained]);
+            return { kind: 'ok', audioSrc: 'https://cdn.example/song.mp3' };
+        });
+
+        const { result, setPlayQueue, persistLastPlaybackCache } = restoreOf(gained, undefined, [gained, qqSong]);
+        await expect(result).resolves.toBe('restored');
+
+        expect(setPlayQueue).toHaveBeenCalledWith([gained]);
+        expect(persistLastPlaybackCache).toHaveBeenCalledWith(gained, [gained]);
+    });
+
+    it('a local file: saves the queue without that platform\'s songs', async () => {
+        playbackState.currentSong = localSong;
+        playbackState.playQueue = [localSong, qqSong];
+        askForSong(localSong);
+        vi.mocked(getLocalSongs).mockImplementationOnce(async () => {
+            signOutOfQq([localSong]);
+            return [localRecord];
+        });
+        vi.mocked(getAudioFromLocalSong).mockResolvedValue('blob:folia/local');
+        vi.mocked(ensureLocalSongCoverAsset).mockResolvedValue(localRecord);
+        vi.mocked(getLocalLibraryCatalogSnapshot).mockResolvedValue({} as never);
+        vi.mocked(buildUnifiedLocalSong).mockReturnValue(localSong as never);
+        vi.mocked(applyLocalLibraryEntityDisplay).mockImplementation(entry => entry as never);
+        vi.mocked(resolveLocalSongLyrics).mockResolvedValue({ lyrics: null, source: null } as never);
+
+        const { result, persistLastPlaybackCache } = restoreOf(localSong, undefined, [localSong, qqSong]);
+        await expect(result).resolves.toBe('restored');
+
+        expect(persistLastPlaybackCache).toHaveBeenCalledWith(localSong, [localSong]);
     });
 });
